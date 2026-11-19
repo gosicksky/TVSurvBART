@@ -593,9 +593,11 @@ void survivalBART::setparam(int nsDegree, double *nsKnots, int nKnots, int maxRe
   gkBuild();   // node cache for the exposure integrals (spline baseline, supported designs)
 }
 
-// Designs the GK61 replica is validated for: at least one and at most three RE
-// columns (the cached kernels index the RE design of every node and event time,
-// and q <= 3 is what the end-to-end checks covered), the fused pass holds at most
+// Designs the GK61 replica is validated for: at most three RE columns (the cached
+// kernels index the RE design of every node and event time, and q <= 3 is what the
+// end-to-end checks covered); q = 0 (random.effects = FALSE) is admitted too -- every
+// RE loop of the cache is then empty and gkSelfCheck() still guards the cache bit for
+// bit at the first sweep -- the fused pass holds at most
 // gk61::kMaxComp components, and only the random-effect powers the suite uses are
 // admitted; everything else keeps the uncached boost path.
 bool survivalBART::gkSupported() const {
@@ -603,7 +605,7 @@ bool survivalBART::gkSupported() const {
   if(baselineType != 0) return false;
   if(std::getenv("TVSB_GK_OFF") != nullptr) return false;
   if(nNsBasis < 1 || nNsBasis + 1 > gk61::kMaxComp) return false;
-  if(nReCoef < 1 || nReCoef > 3) return false;
+  if(nReCoef < 0 || nReCoef > 3) return false;
   for(int m=0; m<nReCoef; m++) if(rePowers[m] < 0 || rePowers[m] > 3) return false;
   return true;
 }
@@ -758,7 +760,7 @@ inline double survivalBART::evSplineAt(int i, const double* ns) const {
   return A;
 }
 inline double survivalBART::evReAt(int i, double A, const double* re) const {
-  const double* bZ = &evZ[(size_t)i * nReCoef];
+  const double* bZ = evZ.data() + (size_t)i * nReCoef;   // data() + offset: well defined for q = 0 (empty evZ)
   for(int m=0; m<nReCoef; m++) A += re[m] * bZ[m];
   return A;
 }
@@ -767,7 +769,7 @@ inline double survivalBART::evReAt(int i, double A, const double* re) const {
 // integrand() (integrand = 0; spline terms, then RE terms), same form and order.
 inline double survivalBART::gkExp(int iv, int q, const double* ns, const double* re) const {
   const double* B = &gkB[((size_t)iv * gk61::kNodes + q) * nNsBasis];
-  const double* Z = &gkZ[((size_t)iv * gk61::kNodes + q) * nReCoef];
+  const double* Z = gkZ.data() + ((size_t)iv * gk61::kNodes + q) * nReCoef;   // well defined for q = 0
   double a = 0;
   for(int l=0; l<nNsBasis; l++) a += ns[l] * B[l];
   for(int m=0; m<nReCoef; m++) a += re[m] * Z[m];
@@ -794,7 +796,7 @@ inline bool survivalBART::gkSHolds(const double* ns) const {
 // exp(A(t_q)) from the shared spline part gkS: the RE chain of gkExp().
 inline double survivalBART::gkExpS(int iv, int q, const double* re) const {
   const size_t r = (size_t)iv * gk61::kNodes + q;
-  const double* Z = &gkZ[r * nReCoef];
+  const double* Z = gkZ.data() + r * nReCoef;
   double a = gkS[r];
   for(int m=0; m<nReCoef; m++) a += re[m] * Z[m];
   return exp(a);
@@ -1465,6 +1467,7 @@ void survivalBART::draw(double sigma, size_t nIteration, size_t nBurnIn, rn& gen
     if(verbose) printf("Move 1 (c_f) REJECT  c_f=%f  log_alpha=%f\n", c_f, log_alpha_cf);
   }
   
+  if(nReCoef > 0) {   // subject-level random effects present (random.effects = TRUE)
   if(verbose) printf("draw random effect\n");
   // --- Adaptive tuning for reRate (std-dev multiplier, MALA) ---
   // MALA optimum ~0.574 (Roberts-Rosenthal 2001), dim-agnostic asymptotic.
@@ -1658,7 +1661,11 @@ void survivalBART::draw(double sigma, size_t nIteration, size_t nBurnIn, rn& gen
     }
   }
   
-  reLoglikValid = false;   // the group move rewrote b_i and the baseline
+  }   // nReCoef > 0. With random.effects = FALSE there is no b_i: the RE (MALA), Sigma_b
+      // (Huang-Wand), non-centred and group moves are skipped; the hazard is
+      // lambda0(t) * f(x) and every other update (trees, baseline, Move 1) is unchanged.
+
+  reLoglikValid = false;   // the group move rewrote b_i and the baseline (no-op for q = 0)
 
   //print acceptance rates
   accept=i/(double)m;
@@ -2639,7 +2646,7 @@ double survivalBART::loglikelihood_grad_re(int subjectId, double *nsCoef_arr,
     double wi_event = ui_event * evReAt(subjectId, wi_ns, reCoef_arr);
     wi_event += evLogFAt(subjectId);
     loglik = wi_event;
-    const double* bZ = &evZ[(size_t)subjectId * nReCoef];
+    const double* bZ = evZ.data() + (size_t)subjectId * nReCoef;
     grad_out = Eigen::VectorXd::Zero(nReCoef);
     for(int k=0; k<nReCoef; k++) grad_out(k) = ui_event * bZ[k];
   } else {
@@ -2672,7 +2679,7 @@ double survivalBART::loglikelihood_grad_re(int subjectId, double *nsCoef_arr,
       // value + all RE-gradient integrals in one fused pass
       double out[gk61::kMaxComp];
       auto fac = [&](int iv, int q, double e, double* o) {
-        const double* Z = &gkZ[((size_t)iv * gk61::kNodes + q) * nReCoef];
+        const double* Z = gkZ.data() + ((size_t)iv * gk61::kNodes + q) * nReCoef;
         o[0] = e;
         for(int k=0; k<nReCoef; k++) o[1 + k] = Z[k] * e;
       };

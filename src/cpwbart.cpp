@@ -296,12 +296,12 @@ RcppExport SEXP cpwbart(
   
   cout << "reCoef" << endl;
   Rcpp::NumericVector reCoefDraws(sexp_ireCoef);
-  double *ireCoefDraws = &reCoefDraws[0];
+  double *ireCoefDraws = reCoefDraws.begin();   // begin(): valid for the empty RE draws of random.effects = FALSE
   Rcpp::NumericVector reCoefCov(sexp_ireCoefCov);
-  double *ireCoefCov = &reCoefCov[0];
+  double *ireCoefCov = reCoefCov.begin();
   size_t reDegree = Rcpp::as<size_t>(sexp_ireDegree);
   Rcpp::IntegerVector rePowersVec(sexp_irePowers);
-  int *irePowers = &rePowersVec[0];
+  int *irePowers = rePowersVec.begin();
   const int nReCoef = rePowersVec.size();
   const double reTimeScale = Rcpp::as<double>(sexp_ireTimeScale);
   const int nGH = Rcpp::as<int>(sexp_inGH);
@@ -369,6 +369,9 @@ RcppExport SEXP cpwbart(
   //     are needed per (draw, subject), not nGH^2.
   //     The RE prior is assumed centered at 0 (reCoefMean = 0 in training).
   //     Set nGH <= 1 to recover the legacy single-draw behavior.
+  //   * fit with random.effects = FALSE (q = 0): no random effect at all, so every
+  //     subject, seen or unseen, takes the deterministic seen-subject path and nGH
+  //     is ignored.
   //
   // For unseen subjects the stored value is the EFFECTIVE cumulative hazard
   //     -log Sbar_i(t*),
@@ -379,6 +382,9 @@ RcppExport SEXP cpwbart(
   cout << "nd: " << nd << ", trainNum: " << trainNum << ", testNum: " << testNum << endl;
   
   const int coef_per  = nReCoef;   // per-subject RE dimension
+  // random.effects = FALSE (q = 0): no subject has a random effect, so every test
+  // subject, seen in training or not, takes the deterministic ("seen") path below.
+  const bool noRE = (coef_per == 0);
   // Baseline coefficient count: spline = nKnots basis functions (intercept +
   // linear + cubic; t^2 removed); piecewise = nKnots-1 bin heights. Matches
   // training nsDraws columns in both modes.
@@ -393,6 +399,8 @@ RcppExport SEXP cpwbart(
       bool anyUnseen = false;
       for (size_t j = 0; j < (size_t)testNum; ++j)
         if (trainLocOfTest[j] < 0) { anyUnseen = true; break; }
+        
+        if (noRE) anyUnseen = false;   // q = 0: no GH rule / Sigma needed (as in cpwbart_grid)
         
         Rcpp::NumericMatrix cumHazard(nd, testNum);   // per-draw cumulative hazard at targetTime
         Rcpp::NumericMatrix hazard(nd, testNum);      // per-draw hazard at targetTime
@@ -443,7 +451,7 @@ RcppExport SEXP cpwbart(
           
           // Draw i's RE covariance (and its Cholesky factor for the MC fallback).
           Eigen::MatrixXd Sigma, L;
-          if (anyUnseen) {
+          if (anyUnseen && !noRE) {
             Sigma.resize(coef_per, coef_per);
             for (int r = 0; r < coef_per; ++r)
               for (int c = 0; c < coef_per; ++c)
@@ -516,8 +524,9 @@ RcppExport SEXP cpwbart(
                                       baselineType));
             };
             
-            if (trainLoc >= 0) {
-              // ---- Seen subject: plug in draw i's posterior RE coefficients. ----
+            if (trainLoc >= 0 || noRE) {
+              // ---- Seen subject (or no random effects in the fit): plug in draw i's
+              //      posterior RE coefficients (none when noRE). ----
               for (int k = 0; k < coef_per; ++k)
                 reCoef_j[k] = ireCoefDraws[i * (size_t)trainNum * coef_per
               + (size_t)trainLoc * coef_per + k];
@@ -752,11 +761,11 @@ RcppExport SEXP cpwbart_grid(
   int testNum = testId.size();
 
   Rcpp::NumericVector reCoefDraws(sexp_ireCoef);
-  double *ireCoefDraws = &reCoefDraws[0];
+  double *ireCoefDraws = reCoefDraws.begin();   // begin(): valid for the empty RE draws of random.effects = FALSE
   Rcpp::NumericVector reCoefCov(sexp_ireCoefCov);
-  double *ireCoefCov = &reCoefCov[0];
+  double *ireCoefCov = reCoefCov.begin();
   Rcpp::IntegerVector rePowersVec(sexp_irePowers);
-  int *irePowers = &rePowersVec[0];
+  int *irePowers = rePowersVec.begin();
   const int nReCoef = rePowersVec.size();
   const double reTimeScale = Rcpp::as<double>(sexp_ireTimeScale);
   const int nGH = Rcpp::as<int>(sexp_inGH);
@@ -789,9 +798,14 @@ RcppExport SEXP cpwbart_grid(
   for (size_t j = 0; j < (size_t)testNum; ++j)
     for (size_t k = 0; k < (size_t)trainNum; ++k)
       if (itestId[j] == itrainId[k]) { trainLocOfTest[j] = (int)k; break; }
+  // random.effects = FALSE (q = 0): no subject has a random effect, so every test
+  // subject, seen in training or not, takes the deterministic ("seen") path and
+  // owns its segments; the Gauss-Hermite machinery for unseen subjects is unused.
+  const bool noRE = (coef_per == 0);
   bool anyUnseen = false;
   for (size_t j = 0; j < (size_t)testNum; ++j)
     if (trainLocOfTest[j] < 0) { anyUnseen = true; break; }
+  if (noRE) anyUnseen = false;
   const bool useGH = (nGH > 1);
   std::vector<double> ghx, ghw;
   if (anyUnseen && useGH) gauss_hermite_normal(nGH, ghx, ghw);
@@ -833,7 +847,7 @@ RcppExport SEXP cpwbart_grid(
   std::vector<GridStep> steps;
   std::vector<GridWalk> walks((size_t)testNum * J);
   for (int j = 0; j < testNum; ++j) {
-    const int owner = (trainLocOfTest[j] >= 0) ? j : -1;
+    const int owner = (noRE || trainLocOfTest[j] >= 0) ? j : -1;
     const int start_time_index = xIndex[j] + 1;
     const int end_time_index   = xIndex[j + 1];
     const double last_obs_time = xObsTime[end_time_index];
@@ -1092,7 +1106,7 @@ RcppExport SEXP cpwbart_grid(
 
     //---- walks: cumulative hazard (and hazard) at every grid time ----
     for (int j = 0; j < testNum; ++j) {
-      const bool seen = (trainLocOfTest[j] >= 0);
+      const bool seen = noRE || (trainLocOfTest[j] >= 0);
       if (seen && wantHazard)
         for (int k = 0; k < coef_per; ++k)
           reCoef_j[k] = ireCoefDraws[i * (size_t)trainNum * coef_per

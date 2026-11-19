@@ -2,7 +2,7 @@
 
 Bayesian nonparametric survival regression with time-varying covariates and random effects.
 
-TVSurvBART is a continuous-time survival model for longitudinal data in counting-process (start–stop) form. The hazard is the product of a baseline hazard (natural cubic spline or piecewise constant), a Bayesian additive regression tree (BART) ensemble of the time-varying covariates, and subject-level random effects (a random intercept, optionally with a random slope in time) with a Huang–Wand covariance prior. Inference is by MCMC. The prediction functions return posterior draws of the cumulative hazard $H(t)$, for training subjects and for new subjects; survival is $\exp(-H)$ per draw.
+TVSurvBART is a continuous-time survival model for longitudinal data in counting-process (start–stop) form. The hazard is the product of a baseline hazard (natural cubic spline or piecewise constant), a Bayesian additive regression tree (BART) ensemble of the time-varying covariates, and subject-level random effects (a random intercept, optionally with a random slope in time) with a Huang–Wand covariance prior. The random effects can also be left out. Inference is by MCMC. The prediction functions return posterior draws of the cumulative hazard $H(t)$, for training subjects and for new subjects; survival is $\exp(-H)$ per draw.
 
 > Zhang, K., Zou, Y., Li, F. and Hu, L. *Bayesian Nonparametric Survival Regression with Time-Varying Covariates and Random Effects.* Manuscript.
 
@@ -14,10 +14,10 @@ remotes::install_github("gosicksky/TVSurvBART")
 
 # or from the source package in this repository (download it first; dependencies are not installed automatically)
 install.packages(c("Rcpp", "RcppEigen", "BH", "dplyr", "mvtnorm", "nnet"))
-install.packages("TVSurvBART_0.0.3.1.tar.gz", repos = NULL, type = "source")
+install.packages("TVSurvBART_0.0.4.tar.gz", repos = NULL, type = "source")
 ```
 
-You need R >= 4.1 and a C++ compiler. With `install_github` the dependencies (Rcpp, RcppEigen, BH, dplyr, mvtnorm, nnet) are installed automatically. The package has been built and tested on macOS (arm64). The same engine, under its earlier name CoxBARTserver 0.0.3.1, ran the paper's simulations on Linux. Each function has a help page (`?wbart`, `?pwbart`, `?pwbart_grid`, `?predict.wbart`, `?convert_start_stop`); the main arguments are summarised below.
+You need R >= 4.1 and a C++ compiler. With `install_github` the dependencies (Rcpp, RcppEigen, BH, dplyr, mvtnorm, nnet) are installed automatically. The package has been built and tested on macOS (arm64). The same sampler, under its earlier name CoxBARTserver (0.0.3.1 for the fits with random effects, 0.0.4 for those without), ran the paper's simulations on Linux. Each function has a help page (`?wbart`, `?pwbart`, `?pwbart_grid`, `?predict.wbart`, `?convert_start_stop`); the main arguments are summarised below.
 
 ## Quick start
 
@@ -66,6 +66,19 @@ apply(S, 2:3, quantile, c(.025, .975))                       # 95% credible band
 
 This takes about 15 s on a laptop. The posterior mean survival at t = 1, 2, 3, 4 is 0.936, 0.843, 0.752, 0.664 for subject 901 and 0.722, 0.542, 0.421, 0.340 for subject 902.
 
+The same model without random effects, $\lambda(t \mid x) = \lambda_0(t) f(x)$:
+
+```r
+log <- capture.output(
+  fit0 <- wbart(dat, start.stop = TRUE, random.effects = FALSE, ntree = m,
+                c = m / sF^2 + 0.5, d = m / sF^2, ns.knot = 0:4, nskip = 1000, ndpost = 1000)
+)
+log <- capture.output(pred0 <- pwbart_grid(c(1, 2, 3, 4), new, fit0))
+round(apply(exp(-pred0$cumHazard.test), 2:3, mean), 3)       # 0.933 0.845 0.777 0.709 / 0.720 0.534 0.412 0.318
+```
+
+The random-effect arguments are then ignored, `fit0$randomEffects` is `FALSE`, and every subject, seen in training or new, is predicted from the baseline and the trees alone.
+
 ## Data format
 
 - `wbart()` reads columns by position. Pass `start.stop = TRUE` for data with columns `id, start, stop, death, covariates...`, one row per interval with constant covariates; rows are sorted for you, and `death` is read from each subject's last interval. Without it, `wbart()` expects a long layout `id, time, event, covariates...`: one row per measurement time with `event = 0`, then a final row per subject at its exit time that repeats the previous row's covariates. Rows must be sorted by id and time.
@@ -88,7 +101,7 @@ wbart(dat, start.stop = TRUE,
       nskip = 20000, ndpost = 2000, keepevery = 50)         # 120,000 sweeps, 2,000 kept draws
 ```
 
-For a piecewise-constant baseline use `baseline.type = "piecewise", pw.shape = 0.1, pw.rate = 0.1` with the cutpoints in `ns.knot` (the paper uses `seq(0, 3, 0.5)` in Simulation I and `0:5` in Simulation II). For a random intercept only use `re.max.power = 0, reCoefMean = 0`.
+For a piecewise-constant baseline use `baseline.type = "piecewise", pw.shape = 0.1, pw.rate = 0.1` with the cutpoints in `ns.knot` (the paper uses `seq(0, 3, 0.5)` in Simulation I and `0:5` in Simulation II). For a random intercept only use `re.max.power = 0, reCoefMean = 0`, and for no random effects `random.effects = FALSE` (the two reduced models of the paper's random-effect ablation).
 
 ## Function reference
 
@@ -109,6 +122,7 @@ For a piecewise-constant baseline use `baseline.type = "piecewise", pw.shape = 0
 | `numcut`, `usequants`, `cont`, `xinfo` | `100`, `FALSE`, `FALSE`, none | Cutpoints per covariate: at most `numcut` (midpoints if there are fewer distinct values), equally spaced or at quantiles (`usequants`); `cont = TRUE` always uses `numcut` equally spaced ones; or a matrix of cutpoints in `xinfo`. |
 | `rm.const` | `TRUE` | Drop constant covariates. |
 | `augment` | `FALSE` | Draw birth split variables only among variables that can still split the node. |
+| `random.effects` | `TRUE` | `FALSE` leaves the random effects out: the hazard is the baseline hazard times the tree factor, and the random-effect arguments below are ignored. |
 | `re.max.power`, `re.powers` | `1`, `NULL` | Random-effect design $(t/\tau)^p$ with powers `0:re.max.power` (intercept and slope by default) or the powers in `re.powers`. |
 | `re.time.scale` | `1` | $\tau$; the paper uses the maximum follow-up. |
 | `reCoefMean` | `c(0, 0)` | Prior mean of $b_i$; its length must equal the number of powers. Keep it at 0. |
@@ -121,7 +135,7 @@ For a piecewise-constant baseline use `baseline.type = "piecewise", pw.shape = 0
 
 Not used: `test.data`, `ns.degree`, `sparse`, `theta`, `omega`, `a`, `b`, `rho`, `sigest`, `sigdf`, `sigquant`, `k`, `sigmaf`, `lambda`, `nkeeptest`, `nkeeptestmean`. `transposed` is internal; leave it at `FALSE`.
 
-`wbart()` returns a plain list. `cumHazard` (given each draw's $b_i$) and `yhat.train` (the tree factor) are draws x rows of the internal long data, which has one row per interval start plus one final row per subject. It also holds `nsDraws` (baseline coefficients; log heights for the piecewise baseline), `reCoefDraws` ($b_i$, one block of subjects per draw), `reCoefCovDraws` ($\Sigma_b$, one block per draw) and `treedraws`. Call `set.seed()` before `wbart()` to reproduce a chain.
+`wbart()` returns a plain list. `cumHazard` (given each draw's $b_i$) and `yhat.train` (the tree factor) are draws x rows of the internal long data, which has one row per interval start plus one final row per subject. It also holds `nsDraws` (baseline coefficients; log heights for the piecewise baseline), `reCoefDraws` ($b_i$, one block of subjects per draw), `reCoefCovDraws` ($\Sigma_b$, one block per draw), `treedraws`, `randomEffects` and `engineVersion`; without random effects the random-effect matrices have no columns. Call `set.seed()` before `wbart()` to reproduce a chain.
 
 ### Prediction
 
@@ -133,16 +147,17 @@ Not used: `test.data`, `ns.degree`, `sparse`, `theta`, `omega`, `a`, `b`, `rho`,
 | `convert_start_stop(data)` | Start-stop data `id, start, stop, death, covariates...`. | The long format `id, time, event, covariates...` used by `wbart()`. |
 
 - Subjects seen in training use their posterior $b_i$. For new subjects, $b$ is integrated out and `cumHazard.test` holds $-\log \bar S(t)$: by Gauss–Hermite quadrature for a single random-effect term or for intercept and slope; otherwise, or with `n.gh <= 1`, by Monte Carlo in `pwbart()` (call `set.seed()` first), where `pwbart_grid()` stops.
+- For a fit without random effects every subject is predicted from the baseline and the trees: `n.gh` is ignored and no random numbers are used. Such a fit needs version 0.0.4 or later for prediction.
 - Per-draw survival is `exp(-cumHazard.test)`.
 - The fit has no class, so call `pwbart()` or `predict.wbart()` directly; `predict(fit, ...)` does not work. The `mc.cores` arguments have no effect.
 
 ## Simulation code
 
-[`simulation/`](simulation/) contains the paper's two simulation studies as plain R scripts, `sim1.R` (Simulation I) and `sim2.R` (Simulation II). Each one generates the data, fits TVSurvBART, CoxPH, the adapted frailty Cox model and a random survival forest, and computes the paper's metrics, e.g. `Rscript sim1.R 1 --quick` for a quick test of one replicate. The folder is not part of the R package; see [`simulation/README.md`](simulation/README.md).
+[`simulation/`](simulation/) contains the paper's two simulation studies as plain R scripts, `sim1.R` (Simulation I: PH, non-PH and irregular visits) and `sim2.R` (Simulation II). Each one generates the data, fits TVSurvBART, CoxPH, the adapted frailty Cox model and a random survival forest, and computes the paper's criteria along landmark, complete and carried-forward paths; `sim1.R` also runs the random-effect ablation and the prior sensitivity analysis, and `sim2.R` the ablation. For example, `Rscript sim1.R 1 --quick` is a quick test of one replicate. The folder is not part of the R package; see [`simulation/README.md`](simulation/README.md).
 
 ## Version history
 
-See [NEWS.md](NEWS.md). TVSurvBART 0.0.3.1 is the engine previously distributed as CoxBARTserver 0.0.3.1, renamed; results are identical.
+See [NEWS.md](NEWS.md). TVSurvBART 0.0.4 adds fits without random effects (`random.effects = FALSE`); with random effects its results equal those of 0.0.3.1 bit for bit. TVSurvBART 0.0.3.1 is the engine previously distributed as CoxBARTserver 0.0.3.1, renamed.
 
 ## License
 

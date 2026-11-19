@@ -157,7 +157,7 @@ RcppExport SEXP cwbart(
   
   size_t reMaxPower = Rcpp::as<int>(sexp_ireMaxPower);
   Rcpp::IntegerVector rePowersVec(sexp_irePowers);
-  int *irePowers = &rePowersVec[0];
+  int *irePowers = rePowersVec.begin();   // begin(): valid for the empty design of random.effects = FALSE (q = 0)
   size_t nReCoef = rePowersVec.size();
   double reTimeScale = Rcpp::as<double>(sexp_ireTimeScale);
   printf("*****Random Effects time scale (z uses t/scale): %lf\n", reTimeScale);
@@ -187,11 +187,11 @@ RcppExport SEXP cwbart(
   printf("*****random effects prior data\n");
   
   Rcpp::NumericVector  reCoefPriorMean(sexp_ireCoefPriorMean);
-  double *ireCoefPriorMean = &reCoefPriorMean[0];
+  double *ireCoefPriorMean = reCoefPriorMean.begin();
   
   double reHWnu = Rcpp::as<double>(sexp_ireHWnu);
   Rcpp::NumericVector reHWAvec(sexp_ireHWA);
-  double *ireHWA = &reHWAvec[0];
+  double *ireHWA = reHWAvec.begin();
   printf("*****Huang-Wand nu: %lf  A: ", reHWnu);
   for(size_t i=0;i<nReCoef;i++) printf("%lf ", ireHWA[i]);
   printf("\n");
@@ -200,13 +200,13 @@ RcppExport SEXP cwbart(
   
   //matrix
   Rcpp::NumericVector reCoef(sexp_ireCoef);
-  double *ireCoef = &reCoef[0];
+  double *ireCoef = reCoef.begin();
   
   printf("*****random effects initial covariance data\n");
   
   //matrix
   Rcpp::NumericVector reCoefCov(sexp_ireCoefCov);
-  double *ireCoefCov = &reCoefCov[0];
+  double *ireCoefCov = reCoefCov.begin();
   
   size_t m = Rcpp::as<int>(sexp_im);
   
@@ -356,7 +356,8 @@ RcppExport SEXP cwbart(
   printf("\n");
   printf("*****Prior: c,d: %lf,%lf\n",c,d);
   printf("*****Prior: nsPriorMean,nsPriorVar: %lf,%lf\n",nsPriorMean,nsPriorVar);
-  printf("*****Prior: ireCoefPriorMean: %lf ... %lf\n",ireCoefPriorMean[0],ireCoefPriorMean[nReCoef - 1]);
+  if(nReCoef > 0) printf("*****Prior: ireCoefPriorMean: %lf ... %lf\n",ireCoefPriorMean[0],ireCoefPriorMean[nReCoef - 1]);
+  else printf("*****Random effects: OFF (random.effects = FALSE, q = 0): hazard = lambda0(t) * f(x), no b_i\n");
   printf("*****Number of Trees: %zu\n",m);
   printf("*****Number of Cut Points: %d ... %d\n", numcut[0], numcut[p-1]);
   printf("*****burn and ndpost: %zu, %zu\n",burn,nd);

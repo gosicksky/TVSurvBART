@@ -88,6 +88,7 @@ wbart=function(
     reCoefMean=c(0,0), reCoefVarInit=NULL,
     reHW.nu=2, reHW.A=NULL,
     re.ncp=1L,
+    random.effects=TRUE,
     ns.block=NULL, ns.block.M=NULL,
     sparse=FALSE, theta=1, omega=1,
     a=0.5, b=1, augment=FALSE, rho=NULL,
@@ -122,12 +123,52 @@ wbart=function(
       stop("Error: pw.shape and pw.rate must be positive (Gamma prior on lambda_k).")
   }
   
-  if (is.null(re.powers)) {
+  # ---- Subject-level random effects on / off ----
+  # random.effects = FALSE fits lambda(t | x) = lambda0(t) * f(x) with NO subject-level
+  # random effect: the RE design is empty (q = 0), every RE argument (re.max.power,
+  # re.powers, reCoefMean, reCoefVarInit, reHW.nu, reHW.A, re.ncp, re.time.scale) is
+  # ignored -- not validated, with one message listing those the caller supplied -- the
+  # sampler skips the b_i (MALA), Sigma_b (Huang-Wand), non-centred and group moves,
+  # and the prediction wrappers (pwbart, pwbart_grid, predict.wbart) treat every
+  # subject -- seen in training or not -- as having no random effect, so no
+  # Gauss-Hermite integration is involved. This is the model behind TVSurvBART
+  # weights for inverse-probability weighting (a random effect estimated from a
+  # subject's whole record would make the weight depend on that subject's later
+  # history). It replaces the former work-around of pinning the random intercept
+  # with a tiny half-t scale (re.max.power = 0, reHW.A = 0.01), which kept a nearly
+  # zero but still sampled b_i in the chain and paid for its updates every sweep.
+  # The fit object records the choice in $randomEffects and has $rePowers = integer(0),
+  # 0-column reCoefDraws / reCoefCovDraws / reCovAuxDraws / splineYDraws. Downstream
+  # code must branch on $randomEffects: column reads of those matrices error, and
+  # reductions over them return empty results.
+  # (missing() is only reliable before an argument is first assigned, so the supplied
+  # RE arguments are recorded here, before anything below overwrites them.)
+  re.args.given <- c(re.max.power = !missing(re.max.power), re.powers = !missing(re.powers),
+                     re.time.scale = !missing(re.time.scale), reCoefMean = !missing(reCoefMean),
+                     reCoefVarInit = !missing(reCoefVarInit), reHW.nu = !missing(reHW.nu),
+                     reHW.A = !missing(reHW.A), re.ncp = !missing(re.ncp))
+  if (length(random.effects) != 1L || !(is.logical(random.effects) || is.numeric(random.effects)) ||
+      is.na(random.effects) || !(random.effects %in% c(0, 1)))
+    stop("Error: random.effects must be a single TRUE/FALSE.")
+  random.effects <- as.logical(random.effects)
+  if (!random.effects) {
+    if (any(re.args.given))
+      message("random.effects = FALSE: ignoring ", paste(names(re.args.given)[re.args.given], collapse = ", "),
+              " (no subject-level random effect is fitted).")
+    re.powers <- integer(0)
+    re.max.power <- 0L
+    re.time.scale <- 1
+    reCoefMean <- numeric(0)
+    reCoefVarInit <- matrix(0, 0, 0)
+    reHW.nu <- 2
+    reHW.A <- numeric(0)
+    re.ncp <- 0L
+  } else if (is.null(re.powers)) {
     re.powers <- 0:re.max.power
   } else {
     re.powers <- as.integer(re.powers)
     if (!length(re.powers) || any(is.na(re.powers)) || any(re.powers < 0))
-      stop("Error: re.powers must contain one or more non-negative integer powers.")
+      stop("Error: re.powers must contain one or more non-negative integer powers (use random.effects = FALSE for a model without random effects).")
     if (any(duplicated(re.powers)))
       stop("Error: re.powers contains duplicate powers.")
     re.max.power <- max(re.powers)
@@ -312,9 +353,13 @@ wbart=function(
   reCoefVar <- as.matrix(reCoefVarInit)
   if (nrow(reCoefVar) != q || ncol(reCoefVar) != q)
     stop("Error: reCoefVarInit must be a q x q matrix matching re.powers.")
-  reCoef <- mvtnorm::rmvnorm(n = subject_n, mean = reCoefMean, sigma = reCoefVar)
-  if (q == 1) reCoef <- matrix(reCoef, ncol = 1)
-  
+  if (q > 0) {
+    reCoef <- mvtnorm::rmvnorm(n = subject_n, mean = reCoefMean, sigma = reCoefVar)
+    if (q == 1) reCoef <- matrix(reCoef, ncol = 1)
+  } else {
+    reCoef <- matrix(numeric(0), nrow = subject_n, ncol = 0)   # random.effects = FALSE: no b_i to initialise
+  }
+
   res = cwbart(
     obs_n,  #number of observations in training data
     subject_n,  #number of subjects in training data
@@ -382,6 +427,14 @@ wbart=function(
   
   res$trainId <- unique(data$id)
   res$NsKnot <- ns.knot
+  res$randomEffects <- random.effects   # FALSE: fitted without subject-level random effects (q = 0)
+  # the spline part of A_i(y_i) is only recorded by the random-effect update, so for
+  # q = 0 the stored series would be all zeros: return it with 0 columns instead
+  if (!random.effects) res$splineYDraws <- res$splineYDraws[, 0, drop = FALSE]
+  # engine version that produced the fit (fits with randomEffects = FALSE need >= 0.0.4
+  # on every host that predicts from them)
+  res$engineVersion <- tryCatch(as.character(utils::packageVersion("TVSurvBART")),
+                                error = function(e) NA_character_)
   res$baselineType <- baseline.type   # "spline" | "piecewise"; prediction wrappers forward it
   return(res)
 }

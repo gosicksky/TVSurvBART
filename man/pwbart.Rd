@@ -15,10 +15,12 @@ pwbart(target_time, data, object, mc.cores = 1L, transposed = FALSE,
 \item{mc.cores}{No effect: the package is built without OpenMP.}
 \item{transposed}{Internal; leave at \code{FALSE}.}
 \item{dodraws, nice}{Not used.}
-\item{n.gh}{Number of Gauss-Hermite nodes per random-effect dimension used to integrate out \eqn{b} for subjects not seen in training. Deterministic Gauss-Hermite quadrature is used for a single random-effect term or the (intercept, slope) design; other designs use \code{n.gh^2} Monte Carlo draws. \code{n.gh <= 1} uses a single Monte Carlo draw of \eqn{b} per posterior draw.}
+\item{n.gh}{Number of Gauss-Hermite nodes per random-effect dimension used to integrate out \eqn{b} for subjects not seen in training. Deterministic Gauss-Hermite quadrature is used for a single random-effect term or the (intercept, slope) design; other designs use \code{n.gh^2} Monte Carlo draws. \code{n.gh <= 1} uses a single Monte Carlo draw of \eqn{b} per posterior draw. Ignored for a fit without random effects.}
 }
 \details{
 Subjects are matched to the training data by id, after conversion to integer, so use integer-valued numeric ids. A subject seen in training uses its posterior \eqn{b_i}, draw by draw. For a new subject (an id not used in training), \eqn{b} is integrated out against \eqn{N(0, \Sigma_b)}, and \code{cumHazard.test} holds \eqn{-\log \bar S(t)}, where \eqn{\bar S} is the survival averaged over \eqn{b}. Monte Carlo paths use R's random numbers, so call \code{set.seed()} to reproduce them.
+
+For a fit with \code{random.effects = FALSE} (see \code{\link{wbart}}) every subject, seen in training or new, is predicted from the baseline and the trees alone: \code{n.gh} is ignored and no random numbers are used.
 }
 \value{
 A list with

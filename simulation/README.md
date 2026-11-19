@@ -1,59 +1,84 @@
 # Simulation studies
 
-This folder contains the code of the two simulation studies in the paper. Each study is one self-contained R script that reads from top to bottom: settings, data-generating process, true survival quantities, methods, metrics, the loop over replicates, and the summary tables.
+This folder contains the code of the two simulation studies in the paper. Each study is one self-contained R script that reads from top to bottom: settings, data-generating process, covariate paths and true survival, methods, metrics, the loop over replicates, and the summary tables.
 
-| Script | Paper | Design |
+| Script | Paper | Designs |
 |---|---|---|
-| `sim1.R` | Simulation I (Tables 1–2, Web Table 2, Web Figure 1) | Time-varying covariates with a random intercept and a random slope in the hazard; scenarios PH and non-PH; 20% and 40% total censoring |
-| `sim2.R` | Simulation II (Tables 3–4, Web Table 3, Web Figure 2) | Time-dependent confounding with nonlinear covariate effects and a U-shaped baseline hazard; 20% and 40% total censoring |
+| `sim1.R` | Simulation I | Nonlinear Cox-type hazards with a random intercept and slope: PH and non-PH with regular visits (20% and 40% total censoring), and non-PH with irregular visits (20%) |
+| `sim2.R` | Simulation II | Time-dependent confounding adapted from Wen et al. (2021), no frailty (20% and 40% total censoring) |
 
-Both scripts use N = 1500 subjects per replicate (1200 for training, 300 for testing) and 200 replicates. They compare TVSurvBART-RIS (random intercept and slope) with CoxPH, the adapted frailty Cox model and a random survival forest for left-truncated right-censored data. Every method predicts the survival of the test subjects from their observed covariate history, carried forward after the last observation (LOCF). For a given seed the scripts regenerate the paper's datasets and train/test splits, and TVSurvBART uses the paper's chain seeds.
+Every setting has 200 replicates of 1500 subjects (1200 for training, 300 for testing). The scripts compare TVSurvBART (random intercept and slope) with CoxPH, the adapted frailty Cox model and a random survival forest for left-truncated right-censored data (RSF); the true model is the reference. Every method predicts the test subjects' survival along three covariate paths:
+
+- **landmark** (primary criteria): for the subjects at risk at the landmark time s, the history up to s with the last visit carried forward beyond s, and the conditional survival to t = s + 1 (s = 1, 2 in Simulation I and 1, 2, 3 in Simulation II), scored by the IPCW AUC, Brier score, index of prediction accuracy and calibration in the large;
+- **complete**: the complete generated covariate path, for RMST(τ/2) and median survival against the test subjects' latent event times, IBS, survival-curve RMSE, AUC(t) and the coverage of TVSurvBART's 95% intervals;
+- **carried**: the observed history carried forward beyond the exit time (LOCF), for the same summaries and the test log score.
+
+Besides the main analysis (`--study main`), `sim1.R` runs the random-effect ablation (`--study ablation`: TVSurvBART with a random intercept only and without random effects, PH 20%) and the prior sensitivity analysis (`--study prior`: half-t scales A = 2 and A = 1, ensemble scale s_F = 1.661; PH 20%, seeds 1–100); `sim2.R` runs the ablation at 20% censoring. For a given seed the scripts regenerate the paper's datasets and train/test splits, and TVSurvBART uses the paper's chain seeds.
 
 ## Requirements
 
-- R (tested with 4.4.2) and the packages TVSurvBART, survival, coxme, timeROC, LTRCforests and statmod; `sim1.R` also needs mvtnorm.
-- Tested versions: TVSurvBART 0.0.3.1, survival 3.8.3, coxme 2.2.22, timeROC 0.4, LTRCforests 0.7.0, statmod 1.5.0, mvtnorm 1.3.3.
+- R (tested with 4.4.2) and the packages TVSurvBART (version 0.0.4 or later, for the fits without random effects), survival, coxme, timeROC, LTRCforests and statmod; `sim1.R` also needs mvtnorm.
+- Tested versions: TVSurvBART 0.0.4, survival 3.8.3, coxme 2.2.22, timeROC 0.4, LTRCforests 0.7.0, statmod 1.5.0, mvtnorm 1.3.3.
 
 ## How to run
 
 Run the scripts from this folder:
 
 ```sh
-Rscript sim1.R 1 --quick   # quick test of seed 1: short MCMC chains, small RSF
-Rscript sim1.R 7           # seed 7
-Rscript sim1.R 1 50        # seeds 1 to 50
-Rscript sim1.R             # all seeds, 1 to 200
-Rscript sim1.R --summary   # only summarize the existing results (add --quick for the quick-test results)
+Rscript sim1.R 1 --quick                  # quick test of seed 1, main analysis: short MCMC chains, small RSF
+Rscript sim1.R 7                          # seed 7, main analysis
+Rscript sim1.R 1 50                       # seeds 1 to 50
+Rscript sim1.R                            # all seeds, 1 to 200
+Rscript sim1.R --study ablation           # random-effect ablation (seeds 1 to 200)
+Rscript sim1.R --study prior              # prior sensitivity (seeds 1 to 100)
+Rscript sim1.R --cells irregular20        # one cell: ph20, ph40, nonph20, nonph40 or irregular20
+Rscript sim1.R --methods cox,fcox,true    # some methods only
+Rscript sim1.R --summary                  # only summarize the existing results (add --quick for the quick-test results)
 ```
 
-`sim2.R` takes the same arguments. Each run ends by summarizing all result files found so far.
+`sim2.R` takes the same arguments, with the studies `main` and `ablation` and the cells `cens20` and `cens40`. Each run ends by summarizing all result files found so far.
 
-Runs are resumable: a cell whose result file exists is skipped, and a cell that fails writes no file, so it is redone at the next run. To run in parallel, start several processes with different seed ranges; each process uses one core and up to about 1.7 GB of memory. For example, four processes with 50 seeds each:
+Runs are resumable: one result file is written per cell, seed and method, existing files are skipped, and a method that fails writes no file, so it is redone at the next run. To run in parallel, start several processes with different seed ranges; each process uses one core and up to about 2.5 GB of memory. For example, four processes with 50 seeds each:
 
 ```sh
 for s in 1 51 101 151; do nohup Rscript sim1.R $s $((s + 49)) > log_sim1_$s.txt 2>&1 & done
 ```
 
-The random survival forest (LTRCforests) can crash R on some systems, which no error handler can catch. In that case run all other methods with `--no-rsf` and the forest alone with `--rsf-only`, for example on another machine, into the same `results/` folder; the two partial result files of a cell are combined by the summary. The forest is fitted directly after the train/test split, so its results do not depend on the other methods.
+The random survival forest (LTRCforests) can crash R on some systems, which no error handler can catch. In that case run the other methods with `--methods true,cox,fcox,tvsurvbart` and the forest alone with `--methods rsf`, for example on another machine, into the same `results/` folder. The forest is fitted directly after the train/test split, so its results do not depend on which other methods run in the same process.
 
 ## Results
 
-- `results/sim1_<ph|nonph>_cens<20|40>_seed<NNN>.rds` and `results/sim2_general_cens<20|40>_seed<NNN>.rds`: one file per replicate and censoring level, with the metrics of every method and the predicted survival matrix of TVSurvBART (test subjects × evaluation grid), so that further metrics can be computed without refitting. Partial runs add the suffix `_norsf` or `_rsf`.
-- `results/summary_sim*_main.csv`: bias, Monte Carlo SE and RMSE of RMST(τ/2), RMST(τ) and the median against the population truth, and the mean IBS, RMSE of the survival curves and test log score.
-- `results/summary_sim*_auc.csv`: mean time-dependent AUC on the whole evaluation grid (the paper reports t = 1, 2, 3 in Simulation I and t = 1, ..., 5 in Simulation II), with the population references.
-- `results/summary_sim*_logscore.csv`: paired differences of the test log score between methods (row minus column method).
-- The population truths (true RMST, median and AUC references from 100,000 simulated subjects) are recomputed by every summary and printed with it.
+- `results/sim1_<cell>_seed<NNN>_<method>.rds` and `results/sim2_<cell>_seed<NNN>_<method>.rds`: one file per cell, seed and method, with the criteria along the complete and the carried-forward paths (`fixed`), the landmark criteria (`landmark`), and for TVSurvBART the interval coverage (`coverage`) and the posterior of the random-effect covariance (`re`), plus the predicted survival matrices (`S`), so that further criteria can be computed without refitting.
+- `results/summary_sim1_*.csv` and `results/summary_sim2_*.csv`, with the paper's tables and figures they reproduce:
+
+| File | Content | Simulation I | Simulation II |
+|---|---|---|---|
+| `landmark` | Landmark AUC, Brier score, IPA, calibration; bias, RMSE and interval coverage against the frozen-path truth | Figure 1, Web Figure 1, Web Table 2 | Figure 1, Web Figure 1, Web Table 3 |
+| `landmark_paired` | Paired landmark differences from TVSurvBART | text of Section 5.3 and Web Appendix E.1 | same |
+| `fixed` | RMST(τ/2) and median (bias, MC SE, RMSE), IBS, RMSE_S, AUC at t = 1, 2, ...; `path` = complete or carried | Web Tables 4, 6, 7, 8, 9 | Web Tables 5, 6, 10, 11 |
+| `auc` | Mean AUC(t) on the whole grid, with the population references (Marginal and Oracle; Reference in Simulation II) | Figure 2 | Figure 3 |
+| `coverage` | Coverage and width of TVSurvBART's 95% intervals along complete paths: S_i(t), and the landmark conditional survival (all, at risk, by quartile of the truth) | Web Tables 12, 13 | Web Table 13 |
+| `logscore` | Paired differences of the test log score (row minus column method) | Web Table 14 | Web Table 15 |
+| `re` | Posterior of Σ_b: mean posterior median, bias, RMSE, coverage and width of the 95% interval | Table 1(a), Web Table 17 | Web Appendix E.7 |
+| `ablation` | The ablation fits next to the full model and the benchmarks, on common seeds | Web Table 16 | Web Table 16 |
+| `prior` | The prior arms next to the default prior, seeds 1–100 | Table 1(b), Web Table 18 | – |
+
+- The population references (AUC of the true survival over 100,000 simulated subjects with complete paths) are computed by the first summary and cached in `results/population_*.rds`.
 - `--quick` writes to `results/quick/` so that test runs never mix with production results.
+- Reproducibility: on a given platform the scripts generate exactly the datasets of the paper's simulation code (checked bit for bit on macOS for every design). The paper's fits ran on Linux; on another platform floating-point differences change the simulated event times slightly (by up to about 1e-8 on macOS), so the MCMC chains, and with them the TVSurvBART results, differ from the paper's within Monte Carlo error. Predictions from the paper's own fitted objects are reproduced exactly. The paper's landmark RSF results come from a forest refitted with its own seed, so the RSF landmark numbers also differ by the forest's Monte Carlo error.
 
 ## Run time
 
-The cost is dominated by TVSurvBART. One fit with the paper's chain (20,000 burn-in sweeps, then 2,000 draws kept every 50th sweep) took a median of about 7 hours in Simulation I and 9 hours in Simulation II on one core of the computing cluster used for the paper; on a recent desktop CPU the same chain, including the prediction, takes roughly 30 minutes (Simulation I) and 40 minutes (Simulation II). A replicate (one seed) has 4 fits in Simulation I and 2 fits in Simulation II, so the full studies (800 and 400 fits) need several thousand core-hours on such a cluster. The other methods take about 15 seconds per cell. The population truths take about 50 seconds (Simulation I) and 10 seconds (Simulation II) per summary. A `--quick` run of one seed takes under 2 minutes (Simulation I) and under a minute (Simulation II).
+The cost is dominated by TVSurvBART. One fit with the paper's chain (20,000 burn-in sweeps, then 2,000 draws kept every 50th sweep) took a median of 7.0 hours in Simulation I (8.5 hours with irregular visits) and 8.8 hours in Simulation II on one core of the computing cluster used for the paper; on a recent desktop CPU the same chain and its predictions along the three paths take roughly 30 minutes in Simulation I (measured on an Apple M-series laptop) and 50 minutes in Simulation II. The main analysis has 1,000 fits in Simulation I and 400 in Simulation II, the ablations 400 each and the prior study 300, so the full studies need several thousand core-hours on such a cluster. The other methods take under a minute per cell. A `--quick` run of one seed takes a few minutes.
 
 ## Naming in the paper and in the code
 
 | Paper | Code |
 |---|---|
-| TVSurvBART-RIS | `tvsurvbart` |
+| TVSurvBART (random intercept and slope) | `tvsurvbart` |
+| TVSurvBART with a random intercept only / without random effects | `tvsurvbart_ri` / `tvsurvbart_0` |
+| Prior arms A₁ = A₂ = 2, A₁ = A₂ = 1, s_F ≈ 1.661 | `tvsurvbart_A2`, `tvsurvbart_A1`, `tvsurvbart_sF` |
 | CoxPH, adapted frailty Cox, RSF | `cox`, `fcox`, `rsf` |
-| AUC references "Marginal" and "Oracle" (Simulation I), "Reference" (Simulation II) | `ref_marginal`, `ref_oracle`, `ref_population` |
-| True model on the observed (LOCF) covariate path, quoted in the Simulation II text | `oracle_locf` |
+| True model (frozen path / complete path / carried forward) | `true` with `path` = frozen / complete / carried |
+| PH, non-PH, non-PH with irregular visits; censoring fraction r | cells `ph20`, `ph40`, `nonph20`, `nonph40`, `irregular20` (`sim2.R`: `cens20`, `cens40`) |
+| Covariates x1–x5 (Simulation I); L1–L6 and X (Simulation II) | `X1`–`X5`; `L1`–`L6` and `A` |

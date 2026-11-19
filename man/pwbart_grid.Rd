@@ -11,7 +11,7 @@ pwbart_grid(time_grid, data, object, n.gh = 16L, want.hazard = FALSE, transposed
 \item{time_grid}{Numeric vector of target times shared by all subjects.}
 \item{data}{Prediction data, as in \code{\link{pwbart}}.}
 \item{object}{A fit returned by \code{\link{wbart}}.}
-\item{n.gh}{Number of Gauss-Hermite nodes per random-effect dimension for subjects not seen in training. New subjects need \code{n.gh > 1} and a single random-effect term or the (intercept, slope) design; otherwise the call stops (use \code{\link{pwbart}}).}
+\item{n.gh}{Number of Gauss-Hermite nodes per random-effect dimension for subjects not seen in training. New subjects need \code{n.gh > 1} and a single random-effect term or the (intercept, slope) design; otherwise the call stops (use \code{\link{pwbart}}). Ignored for a fit with \code{random.effects = FALSE}, which accepts new subjects and predicts every subject from the baseline and the trees.}
 \item{want.hazard}{Logical. Also return the hazard.}
 \item{transposed}{Internal; leave at \code{FALSE}.}
 }

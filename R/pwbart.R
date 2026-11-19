@@ -44,8 +44,9 @@ pwbart_inputs = function(
   reCoefCovDraws <- t(object$reCoefCovDraws)
   trainId <- object$trainId # the id for training id
   testId <- unique(data$id) # the id for test data
-  rePowers <- if (!is.null(object$rePowers)) as.integer(object$rePowers) else 0:(ncol(object$reCoefDraws) - 1)
-  reDegree <- max(rePowers) # highest random-effect polynomial power
+  # seq_len(): an empty design (random.effects = FALSE) gives integer(0), not 0:-1
+  rePowers <- if (!is.null(object$rePowers)) as.integer(object$rePowers) else seq_len(ncol(object$reCoefDraws)) - 1L
+  reDegree <- if (length(rePowers)) max(rePowers) else 0L # highest random-effect polynomial power (0 for a fit with random.effects = FALSE)
   # time standardization used during fitting: z(t) = (t/reTimeScale)^power
   reTimeScale <- if (!is.null(object$reTimeScale)) as.numeric(object$reTimeScale) else 1
   # baseline type used during fitting ("spline" default for fits predating the option)
@@ -64,11 +65,17 @@ pwbart_inputs = function(
   ## different states of the chain (or read past the end of the draws).
   nTreeDraws <- suppressWarnings(as.integer(strsplit(trimws(substr(treedraws$trees, 1, 64)), "[[:space:]]+")[[1]][1]))
   q <- NCOL(object$reCoefCovDraws)
+  ## The C++ predictors take the RE dimension from rePowers and index the draws with it:
+  ## every RE draw matrix must have exactly length(rePowers) columns.
+  if(length(rePowers) != q || NCOL(object$reCoefDraws) != q)
+    stop(sprintf("random-effect design does not match the draws: %d rePowers, %d reCoefDraws columns, %d reCoefCovDraws columns",
+                 length(rePowers), NCOL(object$reCoefDraws), q))
+  covBlocks <- if (q > 0) format(NROW(object$reCoefCovDraws) / q) else "no (random.effects = FALSE)"
   if(is.na(nTreeDraws) || NROW(object$nsDraws) != nTreeDraws || NROW(object$reCoefCovDraws) != nTreeDraws * q ||
      (NROW(object$reCoefDraws) != 0L && NROW(object$reCoefDraws) != nTreeDraws * length(trainId)))
-    stop(sprintf(paste0("draw counts do not pair: %s tree draws, %d nsDraws rows, %g reCoefCovDraws blocks, ",
+    stop(sprintf(paste0("draw counts do not pair: %s tree draws, %d nsDraws rows, %s reCoefCovDraws blocks, ",
                         "%g reCoefDraws blocks (every per-draw output must hold one row / block per tree draw)"),
-                 format(nTreeDraws), NROW(object$nsDraws), NROW(object$reCoefCovDraws) / q,
+                 format(nTreeDraws), NROW(object$nsDraws), covBlocks,
                  NROW(object$reCoefDraws) / length(trainId)))
   list(nsKnot = nsKnot, nsMean = nsMean, trainId = trainId, testId = testId, treedraws = treedraws,
        nsDraws = nsDraws, reCoefDraws = reCoefDraws, reCoefCovDraws = reCoefCovDraws, reDegree = reDegree,
@@ -83,7 +90,8 @@ pwbart = function(
     mc.cores=1L,         #thread count
     transposed=FALSE,
     dodraws=TRUE,
-    n.gh=16L,            #Gauss-Hermite nodes/dim for unseen-subject RE integration (<=1: legacy single draw)
+    n.gh=16L,            #Gauss-Hermite nodes/dim for unseen-subject RE integration (<=1: legacy single draw;
+                         #ignored for a random.effects = FALSE fit, where every subject is deterministic)
     nice=19L             #mc.pwbart only
 )
 {
@@ -118,12 +126,13 @@ pwbart = function(
 ## and predicted once and every distinct segment integral is computed once for the
 ## whole grid (see cpwbart_grid). Deterministic paths only: unseen subjects need
 ## n.gh > 1 and an (intercept, slope) or single-column RE design; pwbart keeps
-## the Monte-Carlo paths.
+## the Monte-Carlo paths. A random.effects = FALSE fit has no random effect, so every
+## subject, seen or unseen, is deterministic and n.gh is ignored.
 pwbart_grid = function(
     time_grid,           #target times, shared by every subject
     data,		#x matrix to predict at: n length
     object,		#$treedraws from wbart
-    n.gh=16L,            #Gauss-Hermite nodes/dim for unseen-subject RE integration (> 1)
+    n.gh=16L,            #Gauss-Hermite nodes/dim for unseen-subject RE integration (> 1; ignored for random.effects = FALSE)
     want.hazard=FALSE,   #also return hazard.test
     transposed=FALSE
 )

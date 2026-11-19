@@ -2,7 +2,7 @@
 \alias{wbart}
 \title{Fit TVSurvBART by MCMC}
 \description{
-Fits the TVSurvBART survival model to longitudinal data. The hazard is the product of a baseline hazard (natural cubic spline on the log scale, or piecewise constant), a BART ensemble of the covariates, and subject-level random effects \eqn{\exp\{b_i^\top z(t)\}} with \eqn{z(t) = ((t/\tau)^{p_1}, \dots, (t/\tau)^{p_q})} and a Huang-Wand prior on \eqn{\Sigma_b}.
+Fits the TVSurvBART survival model to longitudinal data. The hazard is the product of a baseline hazard (natural cubic spline on the log scale, or piecewise constant), a BART ensemble of the covariates, and subject-level random effects \eqn{\exp\{b_i^\top z(t)\}} with \eqn{z(t) = ((t/\tau)^{p_1}, \dots, (t/\tau)^{p_q})} and a Huang-Wand prior on \eqn{\Sigma_b}. With \code{random.effects = FALSE} the random effects are left out and the hazard is the baseline hazard times the tree factor.
 }
 \usage{
 wbart(data, test.data = NULL, start.stop = FALSE,
@@ -12,7 +12,7 @@ wbart(data, test.data = NULL, start.stop = FALSE,
       c = 1, d = 1,
       nsCoefMean = 0, nsCoefVar = 1,
       reCoefMean = c(0, 0), reCoefVarInit = NULL,
-      reHW.nu = 2, reHW.A = NULL, re.ncp = 1L,
+      reHW.nu = 2, reHW.A = NULL, re.ncp = 1L, random.effects = TRUE,
       ns.block = NULL, ns.block.M = NULL,
       sparse = FALSE, theta = 1, omega = 1, a = 0.5, b = 1, augment = FALSE, rho = NULL,
       xinfo = matrix(0, 0, 0), usequants = FALSE, cont = FALSE, rm.const = TRUE,
@@ -41,6 +41,7 @@ wbart(data, test.data = NULL, start.stop = FALSE,
 \item{reHW.nu}{Huang-Wand degrees of freedom \eqn{\nu > 0}; \eqn{\nu = 2} gives uniform marginal correlations.}
 \item{reHW.A}{Half-t scales \eqn{A_k} of the random-effect standard deviations, on the log-hazard scale; length 1 or \eqn{q}. \code{NULL} means \code{1e5} (nearly flat); the paper uses 5.}
 \item{re.ncp}{Number of joint non-centred Metropolis proposals on \eqn{(\Sigma_b, b)} per sweep (an integer in 0..1000; 0 turns the move off). The paper uses 3.}
+\item{random.effects}{\code{TRUE} (the default) or \code{FALSE} (1 or 0 also work). \code{FALSE} fits the hazard \eqn{\lambda_0(t) f(x)} without subject-level random effects: the sampler skips every random-effect update, and \code{re.max.power}, \code{re.powers}, \code{re.time.scale}, \code{reCoefMean}, \code{reCoefVarInit}, \code{reHW.nu}, \code{reHW.A} and \code{re.ncp} are ignored and not checked (one message lists those that were supplied).}
 \item{ns.block}{\code{TRUE}: update the spline coefficients by one preconditioned block-MALA step per sweep instead of coordinatewise MALA. \code{NULL} reads the environment variable \code{TVSB_NSBLOCK} (default \code{FALSE}). Ignored for the piecewise baseline. Needs \code{nskip >= 400} (\code{>= 1500} for the full adaptation schedule).}
 \item{ns.block.M}{Preconditioner of the block-MALA step: \code{"secant"} (inverse secant curvature, the default) or \code{"draws"} (empirical covariance of the draws). \code{NULL} reads \code{TVSB_NSBLOCK_M}.}
 \item{sparse, theta, omega, a, b, rho}{Not used (DART arguments inherited from the BART package).}
@@ -65,17 +66,21 @@ wbart(data, test.data = NULL, start.stop = FALSE,
 \details{
 Each sweep updates the baseline (MALA for the spline coefficients, conjugate Gibbs for the piecewise heights), the trees (birth/death proposals with the leaf values integrated out, then a draw of all leaves), a level shift between the trees and the baseline, and the random effects (MALA for each \eqn{b_i}, Huang-Wand Gibbs for \eqn{\Sigma_b}, the non-centred proposals and a group move). Call \code{set.seed()} before \code{wbart()} to reproduce a chain.
 
+With \code{random.effects = FALSE} each sweep updates only the baseline, the trees and the level shift. Such a fit skips the initial draw of the \eqn{b_i}, so it starts from a different random-number state than a fit with random effects and the same seed. With \code{random.effects = TRUE} the fit and its predictions are those of version 0.0.3.1 bit for bit.
+
 The trees use only the covariate columns. For covariate effects that change over time, add a column equal to each interval's start time divided by \eqn{\tau}.
 }
 \value{
 A list (without a class). The main components, with \eqn{D} = \code{ndpost}, \eqn{n} = rows of the internal long data (one per interval start plus one final row per subject) and \eqn{N} = subjects:
 \item{cumHazard}{\eqn{D \times n}: cumulative hazard at each row's time given that draw's \eqn{b_i} (0 at a subject's first row).}
+\item{randomEffects}{\code{TRUE} or \code{FALSE}: whether the fit has random effects.}
+\item{engineVersion}{Version of the package that produced the fit. A fit with \code{randomEffects = FALSE} must be predicted with version 0.0.4 or later.}
 \item{yhat.train}{\code{nkeeptrain} \eqn{\times n}: tree factor \eqn{f(x)} (hazard-ratio scale) at each row. \code{yhat.train.mean} averages it over all post-burn-in sweeps.}
 \item{nsDraws, nsMean}{\eqn{D \times K} (spline) or \eqn{D \times (K-1)} (piecewise) baseline coefficients (spline: coefficients of the centred basis; piecewise: log heights) and the centring constants of the spline basis.}
-\item{reCoefDraws}{\eqn{(D N) \times q}: \eqn{b_i}; block \eqn{d} holds the \eqn{N} subjects of draw \eqn{d} in \code{trainId} order.}
+\item{reCoefDraws}{\eqn{(D N) \times q}: \eqn{b_i}; block \eqn{d} holds the \eqn{N} subjects of draw \eqn{d} in \code{trainId} order. Without random effects \eqn{q = 0}: this matrix, \code{reCoefCovDraws}, \code{reCovAuxDraws} and \code{splineYDraws} have no columns, \code{rePowers} is \code{integer(0)} and \code{reNcpAccept} is \code{NA}.}
 \item{reCoefCovDraws}{\eqn{(D q) \times q}: \eqn{\Sigma_b}, one \eqn{q \times q} block per draw.}
 \item{reCovAuxDraws}{\eqn{D \times q}: Huang-Wand auxiliary variables.}
-\item{reNcpAccept, reNcpProposalCov}{Acceptance rate and proposal covariance of the non-centred move.}
+\item{reNcpAccept, reNcpProposalCov}{Acceptance rate and proposal covariance of the non-centred move (\code{NA} and \code{NULL} without random effects).}
 \item{varcount, varprob}{Number of splits on each covariate per draw, and the split probabilities (always uniform).}
 \item{treedraws}{Cutpoints and trees, used by the prediction functions.}
 \item{trainId, NsKnot, rePowers, reTimeScale, reHWnu, reHWA, baselineType, baselineTypeInt, pwShape, pwRate}{Training subject ids and the settings used.}
@@ -107,4 +112,13 @@ dim(fit$cumHazard)
 new <- data.frame(id = 999, time = c(0, 1, 2), x1 = c(0, 0.3, 0.6), x2 = 1)
 log <- capture.output(pred <- pwbart_grid(c(1, 2, 3), new, fit))
 colMeans(exp(-pred$cumHazard.test[, 1, ]))
+
+## the same model without random effects
+log <- capture.output(
+  fit0 <- wbart(dat, start.stop = TRUE, random.effects = FALSE, ntree = 20,
+                c = 20 / 2.49^2 + 0.5, d = 20 / 2.49^2, ns.knot = 0:3, nskip = 100, ndpost = 100)
+)
+fit0$randomEffects
+log <- capture.output(pred0 <- pwbart_grid(c(1, 2, 3), new, fit0))
+colMeans(exp(-pred0$cumHazard.test[, 1, ]))
 }

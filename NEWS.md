@@ -1,3 +1,24 @@
+# TVSurvBART 0.0.4 (2026-11-18)
+
+## Fits without random effects
+
+* `wbart(..., random.effects = FALSE)` fits the hazard $\lambda_0(t) f(x)$ without subject-level random effects ($q = 0$). The sampler skips the MALA updates of the $b_i$, the Huang-Wand update of $\Sigma_b$, the non-centred moves and the group move; the trees, the baseline (spline or piecewise) and the level shift between the trees and the baseline are updated as before. This is the model "TVSurvBART without random effects" of the paper's random-effect ablation.
+* The random-effect arguments `re.max.power`, `re.powers`, `re.time.scale`, `reCoefMean`, `reCoefVarInit`, `reHW.nu`, `reHW.A` and `re.ncp` are then ignored and not checked; if any of them was supplied, one message lists them. `random.effects` must be `TRUE` or `FALSE` (1 or 0 also work).
+* The fit records `$randomEffects` and `$engineVersion`. Without random effects `$rePowers` is `integer(0)`, `reCoefDraws`, `reCoefCovDraws`, `reCovAuxDraws` and `splineYDraws` have no columns and `$reNcpAccept` is `NA`, so code that reads columns of these matrices must check `$randomEffects` first.
+* `pwbart()`, `pwbart_grid()` and `predict.wbart()` predict every subject of such a fit, seen in training or new, from the baseline and the trees alone: `n.gh` is ignored, no random numbers are used, and `pwbart_grid()` accepts new subjects. A fit without random effects needs version 0.0.4 or later for prediction.
+* A fit without random effects skips the initial draw of the $b_i$, so it starts from a different random-number state than a fit with random effects and the same seed.
+* With `random.effects = TRUE` (the default) fits and predictions are unchanged: they equal those of 0.0.3.1 bit for bit, including the random-number state afterwards (checked for spline and piecewise baselines, one to three random-effect terms, block MALA, `keepevery = 2`, `re.ncp = 0`, and the seen, new-subject Gauss-Hermite and Monte Carlo prediction paths).
+* The sampler and the predictors are those of the engine that fitted the paper's random-effect ablation (CoxBARTserver 0.0.4, there with timing hooks that do not change the draws): with the same data and seed both give the same fits and predictions (checked on 16 configurations with and without random effects).
+
+## Robustness
+
+* `pwbart_inputs()` checks that `rePowers` matches the columns of `reCoefDraws` and `reCoefCovDraws` before the compiled code reads them, and derives a missing `rePowers` as `seq_len(ncol(reCoefDraws)) - 1`.
+* The compiled code takes pointers into possibly empty random-effect vectors with `begin()`, so the empty design is well defined.
+
+## Simulation code
+
+* `simulation/sim1.R` and `simulation/sim2.R` follow the simulation studies of the paper as submitted: the non-PH design with irregular visits (Simulation I), the landmark predictions (the primary criteria), the predictions along complete and carried-forward paths with RMST and median survival scored against the test subjects' latent event times, the coverage of TVSurvBART's intervals, the posterior of $\Sigma_b$, the random-effect ablation (random intercept only, no random effects) and, in Simulation I, the prior sensitivity analysis. One result file is written per cell, seed and method, and the options `--study`, `--cells` and `--methods` replace `--no-rsf` / `--rsf-only`.
+
 # TVSurvBART 0.0.3.1 (2026-10-14)
 
 ## Package renamed from CoxBARTserver to TVSurvBART
