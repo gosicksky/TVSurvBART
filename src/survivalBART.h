@@ -198,7 +198,36 @@ public:
   double* getSplineY();
   double* getNsMean();
   
+  // ---- 0.0.5: per-subject likelihood weights, warm start, state evaluation ----
+  // Piecewise baseline with random.effects = FALSE only (every entry point checks).
+  // setSubjW: subject i's weight r_i (subjects in xIndex order) multiplies every event
+  // indicator and every exposure integral of that subject's rows in the likelihood:
+  // the tree-leaf sufficient statistics (a separate weighted event array uiW -- ui is
+  // the same memory as xEvent and is never scaled -- and the weighted vij of
+  // calculate_vij) and the piecewise-baseline update (pwSuff / drawLambda). Priors,
+  // Move 1 and the minimum-leaf-size rule (unweighted row counts) are unchanged; the
+  // per-record cumulative hazard (calCumHazard) stays unweighted. Must be called after
+  // setdata, setparam and setu.
+  void setSubjW(const double* w);
+  bool hasSubjW() const { return !subjWv.empty(); }
+  // weighted event counts dk and hazard-weighted exposures Ek per baseline bin, exactly
+  // as drawLambda uses them (r_i = 1 without subject weights)
+  void pwSuff(std::vector<double>& dk, std::vector<double>& Ek);
+  // the m trees of the current state as text: header "1 m p", then the trees with
+  // 'precision' significant digits (17 = every double round-trips exactly)
+  std::string finalTreesString(int precision = 17);
+  double getCfStep() const { return cf_step; }
+  // warm start: load m trees (the LAST block of a "nd m p" tree text), the baseline
+  // log-heights and the Move-1 step; recompute allfit (product of the trees) and the
+  // variable counts; invalidate every cache that depends on the trees or allfit
+  void loadState(const std::string& trees, const double* nsCoefIn, int nNs, double cfStepIn);
+  // the sampler's likelihood quantities at the current state, no sweep and no RNG:
+  // list(loglik, dk, Ek, leaf = data.frame(tree, leaf, rhk, shk, n_rows), allfit)
+  Rcpp::List evalState();
+
 protected:
+  std::vector<double> subjWv;   // 0.0.5 subject weights r_i (empty = unweighted, the 0.0.4 sampler)
+  std::vector<double> uiW;      // r_i * ui[row]: weighted event indicators (ui itself is never scaled)
   //parameters for ncs and random effects
   int nsDegree;
   double *nsKnots; //knots for ncs
@@ -1248,6 +1277,7 @@ void survivalBART::calculate_vij(double *xObsTime, double *xIndex){
       double b = xObsTime[j+1];
       
       vij[j] = integrateSeg(f, a, b);
+      if(!subjWv.empty()) vij[j] *= subjWv[i];   // 0.0.5 subject weight r_i (exposure part of the leaf statistics)
     }
     vij[end_time_index] = 0; //this is for the event time to infinity
   }
@@ -1346,6 +1376,8 @@ void survivalBART::draw(double sigma, size_t nIteration, size_t nBurnIn, rn& gen
     }
   }
   size_t i = 0;
+  // event indicators of the leaf statistics: r_i * u (0.0.5 subject weights) or u itself
+  double *uiUse = subjWv.empty() ? ui : uiW.data();
   for(size_t j=0;j<m;j++) {
     // bottom node of every row in tree j (0: no leaf cache, descend the tree)
     tree::tree_cp *leaf = leafOn ? &leafCache[j * n] : 0;
@@ -1359,9 +1391,9 @@ void survivalBART::draw(double sigma, size_t nIteration, size_t nBurnIn, rn& gen
         allfit[k] /= ftemp[k];
       }
     }
-    if(bd(t[j],xi,di,pi,sigma,nv,pv,aug,gen,fnoh,vij,ui,leaf)) i++;
-    if(leaf) drmu(t[j],xi,di,pi,sigma,gen,fnoh,vij,ui,leaf);
-    else drmu(t[j],xi,di,pi,sigma,gen,fnoh,vij,ui);
+    if(bd(t[j],xi,di,pi,sigma,nv,pv,aug,gen,fnoh,vij,uiUse,leaf)) i++;
+    if(leaf) drmu(t[j],xi,di,pi,sigma,gen,fnoh,vij,uiUse,leaf);
+    else drmu(t[j],xi,di,pi,sigma,gen,fnoh,vij,uiUse);
     if(leaf) fit(leaf,n,ftemp); else fit(t[j],xi,p,n,x,ftemp);
     for(size_t k=0;k<n;k++) allfit[k] *= ftemp[k];
   }
@@ -2119,11 +2151,29 @@ double survivalBART::loglikelihood_grad_ns_all(double *nsCoef_arr, double **reCo
 // ============================================================================
 void survivalBART::drawLambda(rn& gen) {
   const int J = nNsBasis;
-  std::vector<double> dk(J, 0.0), Ek(J, 0.0);
+  std::vector<double> dk, Ek;
+  pwSuff(dk, Ek);   // (weighted, 0.0.5) event counts and hazard-weighted exposures per bin
+
+  for(int k=0; k<J; k++){
+    double lam = gen.gamma(pwShape + dk[k], pwRate + Ek[k]);
+    if(!(lam > 0.0) || !std::isfinite(lam)) lam = 1e-12;   // guard RNG underflow
+    nsCoef[k] = std::log(lam);
+  }
+}
+
+// Sufficient statistics of the piecewise baseline (drawLambda): dk[k] = sum_i r_i u_i
+// 1{y_i in bin k}, Ek[k] = sum_i r_i sum_j f(x_ij) int_{(t_j, t_{j+1}] cap bin k} exp(RE) dt,
+// with r_i = 1 when no subject weights are set (then every expression is that of the
+// 0.0.4 drawLambda, so the sums are bit-identical).
+void survivalBART::pwSuff(std::vector<double>& dk, std::vector<double>& Ek) {
+  const int J = nNsBasis;
+  const bool wOn = !subjWv.empty();
+  dk.assign(J, 0.0);
+  Ek.assign(J, 0.0);
   
   // Event counts per bin (data-fixed; O(nSubject), recomputed for simplicity).
   for(int i=0; i<nSubject; i++)
-    if(xEvent[(int)xIndex[i+1]] > 0.0) dk[pwBin(y[i])] += 1.0;
+    if(xEvent[(int)xIndex[i+1]] > 0.0) dk[pwBin(y[i])] += wOn ? subjWv[i] : 1.0;
     
     // Hazard-weighted exposures per bin: split each inter-observation interval at
     // the cutpoints; within a segment only exp(RE) varies (smooth), so GK61 is
@@ -2141,6 +2191,7 @@ void survivalBART::drawLambda(rn& gen) {
       for(int j=start_time_index; j<end_time_index; j++){
         double a = xObsTime[j], b = xObsTime[j+1];
         double w = allfit[j];
+        if(wOn) w *= subjWv[i];   // 0.0.5 subject weight r_i
         double lo = a;
         for(int c=1; c<=nKnots-2 && lo<b; c++){
           double cp = nsKnots[c];
@@ -2152,12 +2203,124 @@ void survivalBART::drawLambda(rn& gen) {
         if(b > lo) Ek[pwBin(0.5*(lo+b))] += w * integrator.integrate(fre, lo, b);
       }
     }
-    
-    for(int k=0; k<J; k++){
-      double lam = gen.gamma(pwShape + dk[k], pwRate + Ek[k]);
-      if(!(lam > 0.0) || !std::isfinite(lam)) lam = 1e-12;   // guard RNG underflow
-      nsCoef[k] = std::log(lam);
+}
+
+// ============================================================================
+// 0.0.5: subject weights, warm start (final state in / out), state evaluation
+// ============================================================================
+void survivalBART::setSubjW(const double* w) {
+  if(baselineType != 1 || nReCoef != 0)
+    Rcpp::stop("subject weights (subj.w) need baseline.type = 'piecewise' and random.effects = FALSE");
+  if(!ui) Rcpp::stop("setSubjW: event indicators not set (call setu first)");
+  subjWv.assign(w, w + nSubject);
+  uiW.assign(n, 0.0);
+  for(int i=0; i<nSubject; i++) {
+    const int r0 = (int)xIndex[i] + 1, r1 = (int)xIndex[i+1];   // rows of subject i (interval rows + event row)
+    for(int r=r0; r<=r1; r++) uiW[r] = subjWv[i] * ui[r];
+  }
+}
+
+std::string survivalBART::finalTreesString(int precision) {
+  std::stringstream ss;
+  ss.precision(precision);
+  ss << 1 << " " << m << " " << p << endl;
+  for(size_t j=0; j<m; j++) ss << t[j];
+  return ss.str();
+}
+
+void survivalBART::loadState(const std::string& trees, const double* nsCoefIn, int nNs, double cfStepIn) {
+  if(baselineType != 1 || nReCoef != 0)
+    Rcpp::stop("init needs baseline.type = 'piecewise' and random.effects = FALSE");
+  if(nNs != nNsBasis)
+    Rcpp::stop("init: nsCoef has %d entries, this fit has %d baseline bins", nNs, nNsBasis);
+  for(int k=0; k<nNs; k++)
+    if(!std::isfinite(nsCoefIn[k])) Rcpp::stop("init: nsCoef[%d] is not finite", k + 1);
+  if(!std::isfinite(cfStepIn) || !(cfStepIn > 0.0)) Rcpp::stop("init: cfStep must be a positive number");
+  std::stringstream ss(trees);
+  size_t nd = 0, mm = 0, pp = 0;
+  ss >> nd >> mm >> pp;
+  if(!ss || nd < 1) Rcpp::stop("init: cannot read the tree header 'nd m p'");
+  if(mm != m) Rcpp::stop("init holds %d trees per draw, this fit uses ntree = %d", (int)mm, (int)m);
+  if(pp != p) Rcpp::stop("init was fitted with %d covariates, this fit has %d", (int)pp, (int)p);
+  tree skip;
+  for(size_t d=0; d+1<nd; d++)          // a multi-draw text: skip to its LAST block
+    for(size_t j=0; j<m; j++) {
+      ss >> skip;
+      if(!ss) Rcpp::stop("init: cannot read tree %d of draw %d (truncated or malformed tree text)", (int)j + 1, (int)d + 1);
     }
+  for(size_t j=0; j<m; j++) {
+    ss >> t[j];
+    if(!ss) Rcpp::stop("init: cannot read tree %d of the last draw (truncated or malformed tree text)", (int)j + 1);
+  }
+  // every rule must index this fit's cutpoints; every leaf is a positive multiplier
+  for(size_t v=0; v<p; v++) nv[v] = 0;
+  for(size_t j=0; j<m; j++) {
+    tree::npv nds;
+    t[j].getnodes(nds);
+    for(size_t k=0; k<nds.size(); k++) {
+      if(nds[k]->getl() || nds[k]->getr()) {    // interior node
+        if(!(nds[k]->getl() && nds[k]->getr()))   // the reader already rejects this (tree.cpp); kept as a guard
+          Rcpp::stop("init: tree %d has a node with only one child", (int)j + 1);
+        const size_t v = nds[k]->getv(), c = nds[k]->getc();
+        if(v >= p || c >= xi[v].size())
+          Rcpp::stop("init: tree %d splits on variable %d at cutpoint %d, outside this fit's cutpoints", (int)j + 1, (int)v + 1, (int)c + 1);
+        nv[v]++;                                // births minus deaths = interior nodes per variable
+      } else {
+        const double th = nds[k]->gettheta();
+        if(!std::isfinite(th) || !(th > 0.0)) Rcpp::stop("init: tree %d has a non-positive or non-finite leaf", (int)j + 1);
+      }
+    }
+  }
+  for(int k=0; k<nNs; k++) nsCoef[k] = nsCoefIn[k];
+  cf_step = cfStepIn;
+  predict(p, n, x, allfit);                     // allfit = product of the m trees at every row
+  leafValid = false;                            // per-row bottom-node cache: rebuilt at the next sweep
+  evLogFValid = false;
+  reLoglikValid = false;
+  gkMemoValid[0] = gkMemoValid[1] = false;
+}
+
+Rcpp::List survivalBART::evalState() {
+  calculate_vij(xObsTime, xIndex);              // (weighted) exposure integrals at the current baseline
+  double *uiUse = subjWv.empty() ? ui : uiW.data();
+  std::vector<double> dk, Ek;
+  pwSuff(dk, Ek);
+  // weighted total log-likelihood: sum_k [dk log lambda_k - lambda_k Ek] + sum_rows r u log f
+  double ll = 0.0;
+  for(int k=0; k<nNsBasis; k++) {
+    if(dk[k] != 0.0) ll += dk[k] * nsCoef[k];
+    ll -= std::exp(nsCoef[k]) * Ek[k];
+  }
+  for(size_t r=0; r<n; r++) if(uiUse[r] != 0.0) ll += uiUse[r] * std::log(allfit[r]);
+  // leaf sufficient statistics of every tree, as drmu/allsuff form them (fnoh = allfit / f_j)
+  std::vector<int> tr, lf, nr;
+  std::vector<double> rh, sh;
+  std::vector<double> ft(n), fn(n);
+  for(size_t j=0; j<m; j++) {
+    fit(t[j], xi, p, n, x, ft.data());
+    for(size_t k=0; k<n; k++) fn[k] = (allfit[k] == 0 && ft[k] == 0) ? 1.0 : allfit[k] / ft[k];
+    tree::npv bnv;
+    std::vector<double> rhk, shk;
+    allsuff(t[j], xi, di, bnv, rhk, shk, fn.data(), vij, uiUse);
+    std::map<tree::tree_cp, size_t> bmap;
+    for(size_t b=0; b<bnv.size(); b++) bmap[bnv[b]] = b;
+    std::vector<int> cnt(bnv.size(), 0);
+    for(size_t k=0; k<n; k++) cnt[bmap[t[j].bn(x + k*p, xi)]]++;
+    for(size_t b=0; b<bnv.size(); b++) {
+      tr.push_back((int)j + 1); lf.push_back((int)b + 1);
+      rh.push_back(rhk[b]); sh.push_back(shk[b]); nr.push_back(cnt[b]);
+    }
+  }
+  Rcpp::DataFrame leaf = Rcpp::DataFrame::create(
+    Rcpp::Named("tree") = Rcpp::wrap(tr), Rcpp::Named("leaf") = Rcpp::wrap(lf),
+    Rcpp::Named("rhk") = Rcpp::wrap(rh), Rcpp::Named("shk") = Rcpp::wrap(sh),
+    Rcpp::Named("n_rows") = Rcpp::wrap(nr));
+  return Rcpp::List::create(
+    Rcpp::Named("loglik") = ll,
+    Rcpp::Named("dk") = Rcpp::wrap(dk),
+    Rcpp::Named("Ek") = Rcpp::wrap(Ek),
+    Rcpp::Named("leaf") = leaf,
+    Rcpp::Named("allfit") = Rcpp::NumericVector(allfit, allfit + n));
 }
 
 

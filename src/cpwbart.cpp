@@ -321,6 +321,8 @@ RcppExport SEXP cpwbart(
   for(size_t i=0;i<nd;i++) {
     for(size_t j=0;j<m;j++) ttss >> tmat[i][j];
   }
+  // 0.0.5: the tree reader sets failbit on truncated or malformed text (tree.cpp)
+  if(!ttss) Rcpp::stop("cannot read the tree draws (truncated or malformed tree text)");
   //--------------------------------------------------
   //get predictions
   
@@ -785,6 +787,8 @@ RcppExport SEXP cpwbart_grid(
   for(size_t i=0;i<nd;i++) {
     for(size_t j=0;j<m;j++) ttss >> tmat[i][j];
   }
+  // 0.0.5: the tree reader sets failbit on truncated or malformed text (tree.cpp)
+  if(!ttss) Rcpp::stop("cannot read the tree draws (truncated or malformed tree text)");
   Rcpp::NumericMatrix yhat(nd,np);
   std::fill(yhat.begin(), yhat.end(), 1.0);
   double *px = &xpred(0,0);

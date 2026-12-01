@@ -80,7 +80,10 @@ RcppExport SEXP cwbart(
     SEXP sexp_ipwRate, //Gamma prior rate for piecewise heights lambda_k
     SEXP sexp_insBlock, //1 = preconditioned block MALA on the spline coefficients, 0 = coordinatewise MALA
     SEXP sexp_insBlockM, //block-MALA preconditioner estimator: 0 = covariance of the beta draws, 1 = secant curvature (R default)
-    SEXP sexp_ikeepevery //thinning k: store the state at every k-th kept sweep (sexp_ind = kept sweeps = stored draws * k)
+    SEXP sexp_ikeepevery, //thinning k: store the state at every k-th kept sweep (sexp_ind = kept sweeps = stored draws * k)
+    SEXP sexp_isubjW, //0.0.5: subject likelihood weights r_i (length nSubject, xIndex order) or length 0 = unweighted
+    SEXP sexp_iinit, //0.0.5: warm-start state list(trees, nsCoef, cfStep, cutpoints) or NULL
+    SEXP sexp_ievalOnly //0.0.5: 1 = evaluate the likelihood quantities at init, no sweeps (needs init)
 )
 {
   
@@ -390,6 +393,55 @@ RcppExport SEXP cwbart(
   // switched off in C++ too for the piecewise baseline); burn sets its schedule
   if(Rcpp::as<int>(sexp_insBlock) != 0) bm.setNsBlock(true, Rcpp::as<int>(sexp_insBlockM), burn);
   //--------------------------------------------------
+  // 0.0.5: subject weights, warm start and state evaluation (piecewise baseline,
+  // random.effects = FALSE). None given: nothing below runs and the sampler is 0.0.4.
+  Rcpp::NumericVector subjWvec(sexp_isubjW);
+  const bool evalOnly = Rcpp::as<int>(sexp_ievalOnly) != 0;
+  const bool hasInit = !Rf_isNull(sexp_iinit) && Rf_length(sexp_iinit) > 0;
+  if(subjWvec.size() > 0 || hasInit || evalOnly) {
+    if(baselineType != 1 || nReCoef != 0)
+      Rcpp::stop("cwbart: subj.w, init and eval.only need baseline.type = 'piecewise' and random.effects = FALSE");
+  }
+  if(subjWvec.size() > 0) {
+    if((size_t)subjWvec.size() != nSubject)
+      Rcpp::stop("cwbart: subj.w has %d entries, the data have %d subjects", (int)subjWvec.size(), (int)nSubject);
+    double sw = 0.0;
+    for(size_t i=0; i<nSubject; i++) {
+      if(!std::isfinite(subjWvec[i]) || subjWvec[i] < 0.0) Rcpp::stop("cwbart: subj.w must be finite and >= 0");
+      sw += subjWvec[i];
+    }
+    if(!(sw > 0.0)) Rcpp::stop("cwbart: subj.w must have a positive sum");
+    bm.setSubjW(subjWvec.begin());
+    printf("*****subject weights (subj.w): on, sum %f\n", sw);
+  }
+  if(evalOnly && !hasInit) Rcpp::stop("cwbart: eval.only needs init");
+  if(hasInit) {
+    Rcpp::List init(sexp_iinit);
+    if(!init.containsElementNamed("trees") || !init.containsElementNamed("nsCoef") ||
+       !init.containsElementNamed("cfStep") || !init.containsElementNamed("cutpoints"))
+      Rcpp::stop("cwbart: init must hold trees, nsCoef, cfStep and cutpoints");
+    const std::string itrees = Rcpp::as<std::string>(init["trees"]);
+    Rcpp::NumericVector ins(init["nsCoef"]);   // read only: the caller's object is never written
+    const double icf = Rcpp::as<double>(init["cfStep"]);
+    Rcpp::List icp(init["cutpoints"]);
+    xinfo& xi0 = bm.getxinfo();
+    if((size_t)icp.size() != xi0.size())
+      Rcpp::stop("cwbart: init has cutpoints for %d covariates, this fit has %d", (int)icp.size(), (int)xi0.size());
+    for(size_t v=0; v<xi0.size(); v++) {
+      Rcpp::NumericVector cv(icp[v]);
+      if((size_t)cv.size() != xi0[v].size())
+        Rcpp::stop("cwbart: covariate %d: init has %d cutpoints, this fit %d (pass init's cutpoints as xinfo)", (int)v + 1, (int)cv.size(), (int)xi0[v].size());
+      for(size_t c=0; c<xi0[v].size(); c++)
+        if(cv[c] != xi0[v][c]) Rcpp::stop("cwbart: covariate %d: cutpoints differ from init's (pass init's cutpoints as xinfo)", (int)v + 1);
+    }
+    bm.loadState(itrees, ins.begin(), (int)ins.size(), icf);
+    printf("*****warm start: loaded %zu trees, %d baseline log-heights, Move-1 step %f\n", m, (int)ins.size(), icf);
+    if(evalOnly) {
+      printf("*****eval.only: likelihood quantities at the loaded state (no sweeps)\n");
+      return bm.evalState();
+    }
+  }
+  //--------------------------------------------------
   //sigma: the Gaussian-BART error sd is not part of the survival model. It is
   //no longer drawn or returned; 'sigma' keeps its initial value (sigest) and is
   //only passed on as the unused sigma argument of bm.draw()/bd()/drmu().
@@ -610,6 +662,21 @@ RcppExport SEXP cwbart(
   //   if(treesaslists) treesL["lists"]=list_of_lists;
   ret["treedraws"] = treesL;
   
+  // 0.0.5: final state of the chain = the state after its LAST sweep, for warm starts.
+  // The trees are written separately with 17 significant digits (every leaf value
+  // round-trips exactly); the stored draws above keep their 10 digits.
+  {
+    double *nsc = bm.getNsCoef();
+    ret["finalState"] = Rcpp::List::create(
+      Rcpp::Named("trees") = Rcpp::CharacterVector(bm.finalTreesString(17)),
+      Rcpp::Named("nsCoef") = Rcpp::NumericVector(nsc, nsc + numNsBasis),
+      Rcpp::Named("cfStep") = bm.getCfStep(),
+      Rcpp::Named("m") = (int)m,
+      Rcpp::Named("p") = (int)p,
+      Rcpp::Named("cutpoints") = xiret,
+      Rcpp::Named("version") = "0.0.5");
+  }
+
   return ret;
 #else
   

@@ -21,7 +21,8 @@ wbart(data, test.data = NULL, start.stop = FALSE,
       ntree = 200L, numcut = 100L,
       ndpost = 1000L, nskip = 100L, keepevery = 1L,
       nkeeptrain = ndpost, nkeeptest = ndpost, nkeeptestmean = ndpost, nkeeptreedraws = ndpost,
-      printevery = 100L, transposed = FALSE)
+      printevery = 100L, transposed = FALSE,
+      subj.w = NULL, init = NULL, eval.only = FALSE)
 }
 \arguments{
 \item{data}{Data frame or matrix, read by column position (names are ignored). With \code{start.stop = TRUE}: \code{id, start, stop, death, covariates...}, one row per interval \eqn{(start, stop]} with constant covariates. With \code{start.stop = FALSE}: \code{id, time, event, covariates...}, one row per measurement time with \code{event = 0}, then a final row per subject at its exit time with \code{event} 0/1 that repeats the previous row's covariates. Ids must be integer-valued; rows of the long format must be sorted by id and time. At least two non-constant covariate columns (numeric or factor) are needed.}
@@ -62,6 +63,9 @@ wbart(data, test.data = NULL, start.stop = FALSE,
 \item{nkeeptreedraws}{Number of stored tree draws; must equal \code{ndpost} for prediction.}
 \item{printevery}{Print a progress line every \code{printevery} sweeps. The sampler prints much more; wrap the call in \code{capture.output()} to silence it.}
 \item{transposed}{Internal; leave at \code{FALSE}.}
+\item{subj.w}{Optional per-subject likelihood weights (\code{random.effects = FALSE} and \code{baseline.type = "piecewise"} only): one finite weight \eqn{r_i \ge 0}{r_i >= 0} per subject with a positive sum, either unnamed in \code{sort(unique(id))} order or named by subject id (names of subjects that are not in the data are ignored). \eqn{r_i} multiplies the event indicators and the exposure integrals of all of subject \eqn{i}'s records in the likelihood, i.e. in the leaf statistics of the trees and in the update of the piecewise baseline. The priors, the level shift and the minimum leaf size of a birth proposal (5 rows of the internal long data per child, counted unweighted) are unchanged, and subjects with \eqn{r_i = 0} stay in the data. \code{NULL} (the default) fits without weights.}
+\item{init}{Optional warm start (\code{random.effects = FALSE} and \code{baseline.type = "piecewise"} only): a fit of version 0.0.5 or later, or its \code{finalState}. The fit uses the covariate cutpoints of \code{init}, starts from its trees, baseline log heights and level-shift proposal step, and then runs \code{nskip + ndpost * keepevery} sweeps. \code{init} must have the same number of trees, the same number of covariates (after constant columns are dropped) and the same \code{ns.knot}, and \code{xinfo} cannot be given as well. \code{init} is not modified.}
+\item{eval.only}{\code{TRUE} (needs \code{init}): run no sweep and draw no random number, and return the likelihood quantities of the sampler at the state of \code{init} (see Value) instead of a fit.}
 }
 \details{
 Each sweep updates the baseline (MALA for the spline coefficients, conjugate Gibbs for the piecewise heights), the trees (birth/death proposals with the leaf values integrated out, then a draw of all leaves), a level shift between the trees and the baseline, and the random effects (MALA for each \eqn{b_i}, Huang-Wand Gibbs for \eqn{\Sigma_b}, the non-centred proposals and a group move). Call \code{set.seed()} before \code{wbart()} to reproduce a chain.
@@ -69,6 +73,8 @@ Each sweep updates the baseline (MALA for the spline coefficients, conjugate Gib
 With \code{random.effects = FALSE} each sweep updates only the baseline, the trees and the level shift. Such a fit skips the initial draw of the \eqn{b_i}, so it starts from a different random-number state than a fit with random effects and the same seed. With \code{random.effects = TRUE} the fit and its predictions are those of version 0.0.3.1 bit for bit.
 
 The trees use only the covariate columns. For covariate effects that change over time, add a column equal to each interval's start time divided by \eqn{\tau}.
+
+\code{subj.w}, \code{init} and \code{eval.only} give weighted refits that start from the final state of an earlier fit (such as the Bayesian-bootstrap refits of the weight models of a marginal structural model) and the likelihood quantities at a stored state; they need \code{random.effects = FALSE} and \code{baseline.type = "piecewise"}, and with \code{subj.w} or \code{init} the records must be grouped by subject with the subjects sorted by id (\code{start.stop = TRUE} sorts them). Without \code{subj.w} and \code{init} every component of a version 0.0.4 fit other than \code{engineVersion} is reproduced bit for bit, as is the random-number state afterwards.
 }
 \value{
 A list (without a class). The main components, with \eqn{D} = \code{ndpost}, \eqn{n} = rows of the internal long data (one per interval start plus one final row per subject) and \eqn{N} = subjects:
@@ -86,7 +92,11 @@ A list (without a class). The main components, with \eqn{D} = \code{ndpost}, \eq
 \item{trainId, NsKnot, rePowers, reTimeScale, reHWnu, reHWA, baselineType, baselineTypeInt, pwShape, pwRate}{Training subject ids and the settings used.}
 \item{BartMeanDraws, splineYDraws}{Internal diagnostics: the level shift accepted in that sweep (0 if rejected), and the baseline log hazard at each subject's exit time before that sweep's group move (so it does not match \code{nsDraws}).}
 \item{yhat.test, yhat.test.mean}{Internal placeholder; ignore.}
+\item{finalState}{The state after the last sweep, for warm starts (\code{init}): \code{trees} (the \code{ntree} trees as text, with 17 significant digits so that every leaf value is restored exactly), \code{nsCoef} (baseline coefficients; log heights for the piecewise baseline), \code{cfStep} (proposal step of the level shift), \code{m}, \code{p}, \code{cutpoints}, \code{version} (the format version of the state, \code{"0.0.5"}) and \code{nsKnot}.}
+\item{subjId, subjW}{The subject of each subject slot of the sampler, and the subject weights used (all 1 without \code{subj.w}).}
 With \code{ns.block = TRUE} the list also has the block-MALA diagnostics \code{nsBlock*}.
+
+With \code{eval.only = TRUE} the value is instead \code{list(loglik, dk, Ek, leaf, allfit, subjId, subjW)}: the (weighted) log-likelihood at the state of \code{init}; the (weighted) events \code{dk} and hazard-weighted exposures \code{Ek} per baseline bin, as the baseline update forms them; a data frame \code{leaf} with columns \code{tree}, \code{leaf}, \code{rhk}, \code{shk} and \code{n_rows}, the sufficient statistics of every leaf of every tree as the leaf update forms them and the unweighted number of rows of the internal long data in the leaf; \code{allfit}, the tree factor at every row of the internal long data; and \code{subjId}, \code{subjW} as above.
 }
 \seealso{
 \code{\link{pwbart}}, \code{\link{pwbart_grid}}, \code{\link{predict.wbart}}, \code{\link{convert_start_stop}}
@@ -121,4 +131,14 @@ log <- capture.output(
 fit0$randomEffects
 log <- capture.output(pred0 <- pwbart_grid(c(1, 2, 3), new, fit0))
 colMeans(exp(-pred0$cumHazard.test[, 1, ]))
+
+## subject weights and a warm start (piecewise baseline without random effects)
+args <- list(dat, start.stop = TRUE, random.effects = FALSE, baseline.type = "piecewise",
+             ns.knot = 0:3, ntree = 20, c = 20 / 2.49^2 + 0.5, d = 20 / 2.49^2)
+log <- capture.output(fitp <- do.call(wbart, c(args, nskip = 100, ndpost = 50)))
+w <- rexp(length(unique(dat$id)))
+log <- capture.output(refit <- do.call(wbart, c(args, list(subj.w = w, init = fitp), nskip = 20, ndpost = 50)))
+dim(refit$yhat.train)
+ev <- do.call(wbart, c(args, list(subj.w = w, init = refit, eval.only = TRUE)))
+ev$loglik
 }

@@ -101,7 +101,8 @@ wbart=function(
     ndpost=1000L, nskip=100L, keepevery=1L,
     nkeeptrain=ndpost, nkeeptest=ndpost,
     nkeeptestmean=ndpost, nkeeptreedraws=ndpost,
-    printevery=100L, transposed=FALSE
+    printevery=100L, transposed=FALSE,
+    subj.w=NULL, init=NULL, eval.only=FALSE
 )
 {
   #--------------------------------------------------
@@ -175,6 +176,63 @@ wbart=function(
   }
   q <- length(re.powers)
   
+  # ---- 0.0.5: subject weights (subj.w), warm start (init), state evaluation (eval.only) ----
+  # Supported only with random.effects = FALSE and baseline.type = "piecewise".
+  # subj.w: one finite weight r_i >= 0 per subject (positive sum), unnamed in
+  #   sort(unique(id)) order or named by subject id (extra names are ignored). r_i
+  #   multiplies every event indicator and every exposure integral of subject i's rows in
+  #   the likelihood (tree-leaf statistics and the piecewise-baseline update); priors,
+  #   Move 1 and the minimum-leaf-size rule (5 unweighted rows per child) are unchanged.
+  #   Subjects with r_i = 0 stay in the data, so cutpoints and the subject order do not
+  #   depend on the weights. NULL = the 0.0.4 sampler, bit for bit.
+  # init: a 0.0.5 fit (its $finalState is used) or a finalState list (trees, nsCoef,
+  #   cfStep, cutpoints, ...). The fit uses init's cutpoints as xinfo, loads its m trees
+  #   (the state after the last sweep, 17 significant digits), the baseline log-heights
+  #   and the Move-1 step, recomputes the fitted values, then runs nskip + ndpost * keepevery sweeps.
+  #   init is only read, never modified.
+  # eval.only = TRUE (needs init): no sweeps, no random numbers; returns
+  #   list(loglik, dk, Ek, leaf, allfit, subjId, subjW) -- the (weighted) total
+  #   log-likelihood, events and hazard-weighted exposure per baseline bin as the
+  #   baseline update forms them, the leaf sufficient statistics of every tree as the
+  #   leaf update forms them, and the product of the trees at every internal row.
+  if (length(eval.only) != 1L || !(is.logical(eval.only) || is.numeric(eval.only)) || is.na(eval.only))
+    stop("Error: eval.only must be a single TRUE/FALSE.")
+  eval.only <- as.logical(eval.only)
+  if (!is.null(subj.w) || !is.null(init) || eval.only) {
+    if (random.effects || baseline.type != "piecewise")
+      stop("Error: subj.w, init and eval.only need random.effects = FALSE and baseline.type = 'piecewise' (TVSurvBART 0.0.5).")
+  }
+  if (eval.only && is.null(init))
+    stop("Error: eval.only = TRUE needs init (a TVSurvBART >= 0.0.5 fit or its $finalState).")
+  init.state <- NULL
+  if (!is.null(init)) {
+    if (!is.list(init)) stop("Error: init must be a TVSurvBART >= 0.0.5 fit or its $finalState list.")
+    if (!is.null(init$finalState)) {
+      if (isTRUE(init$randomEffects)) stop("Error: init was fitted with random.effects = TRUE.")
+      if (!is.null(init$baselineType) && !identical(init$baselineType, "piecewise"))
+        stop("Error: init was fitted with baseline.type = '", init$baselineType, "'.")
+      init.state <- init$finalState
+    } else init.state <- init
+    need <- c("trees", "nsCoef", "cfStep", "cutpoints")
+    if (!all(need %in% names(init.state)))
+      stop("Error: init must be a TVSurvBART >= 0.0.5 fit or a finalState list with ", paste(need, collapse = ", "),
+           " (fits from engines before 0.0.5 carry no final state).")
+    if (!is.character(init.state$trees) || length(init.state$trees) != 1L)
+      stop("Error: init$trees must be one character string.")
+    if (!is.numeric(init.state$nsCoef) || length(init.state$nsCoef) != length(ns.knot) - 1L)
+      stop(sprintf("Error: init has %d baseline log-heights, ns.knot gives %d bins.", length(init.state$nsCoef), length(ns.knot) - 1L))
+    if (!is.null(init.state$nsKnot) && !isTRUE(all.equal(as.numeric(init.state$nsKnot), as.numeric(ns.knot), tolerance = 0)))
+      stop("Error: ns.knot differs from the knots init was fitted with.")
+    if (!is.null(init.state$m) && as.integer(ntree) != as.integer(init.state$m))
+      stop(sprintf("Error: init holds %d trees, ntree = %d.", as.integer(init.state$m), as.integer(ntree)))
+    if (!is.list(init.state$cutpoints)) stop("Error: init$cutpoints must be a list (one vector per covariate).")
+    if (length(xinfo) > 0) stop("Error: supply init or xinfo, not both (a warm start uses init's cutpoints).")
+    init.state <- list(trees = init.state$trees, nsCoef = as.numeric(init.state$nsCoef),
+                       cfStep = as.numeric(init.state$cfStep),
+                       cutpoints = lapply(init.state$cutpoints, as.numeric),
+                       p = init.state$p)
+  }
+
   if(q != length(reCoefMean)) {
     stop("Error: re.powers and reCoefMean do not match!")
   }
@@ -305,6 +363,45 @@ wbart=function(
   
   subject_n = length(y.train)
   obs_n = nrow(x.train)
+
+  # subject of each C++ subject slot (slot k ends at row x.train.index[k + 1] + 1), and
+  # the 0.0.5 subject weights in that order
+  subj.id <- data$id[x.train.index[-1] + 1]
+  subj.w.cpp <- numeric(0)
+  if (!is.null(subj.w) || !is.null(init.state)) {
+    if (!identical(subj.id, unique(data$id)) || anyDuplicated(subj.id))
+      stop("Error: subj.w / init need each subject's records contiguous and the subjects sorted by id (start.stop = TRUE sorts them).")
+  }
+  if (!is.null(subj.w)) {
+    if (!is.numeric(subj.w) || anyNA(subj.w) || any(!is.finite(subj.w)) || any(subj.w < 0))
+      stop("Error: subj.w must be finite numbers >= 0.")
+    if (!is.null(names(subj.w))) {
+      nm <- names(subj.w)
+      if (anyDuplicated(nm)) stop("Error: subj.w has duplicated names.")
+      nm.num <- suppressWarnings(as.numeric(nm))
+      mi <- if (is.numeric(subj.id) && !anyNA(nm.num)) match(as.numeric(subj.id), nm.num) else match(as.character(subj.id), nm)
+      if (anyNA(mi))
+        stop("Error: subj.w has no weight for subject(s) ", paste(utils::head(subj.id[is.na(mi)], 5), collapse = ", "),
+             if (sum(is.na(mi)) > 5) ", ..." else "", ".")
+      subj.w.cpp <- as.numeric(subj.w[mi])
+    } else {
+      sid <- sort(unique(data$id))
+      if (length(subj.w) != length(sid))
+        stop(sprintf("Error: unnamed subj.w has %d entries, the data have %d subjects (name it by subject id to pass a superset).",
+                     length(subj.w), length(sid)))
+      subj.w.cpp <- as.numeric(subj.w)[match(subj.id, sid)]
+    }
+    if (!(sum(subj.w.cpp) > 0)) stop("Error: subj.w must have a positive sum over the subjects in the data.")
+  }
+  if (eval.only) {
+    # no sweeps: keep the (unused) per-draw output buffers minimal; no random numbers are
+    # drawn (if .Random.seed did not exist, the RNG scope of the call creates one: remove it)
+    ndpost <- 1L; nskip <- 0L; keepevery <- 1L
+    nkeeptrain <- nkeeptest <- nkeeptestmean <- nkeeptreedraws <- 1L
+    had.seed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+    on.exit(if (!had.seed && exists(".Random.seed", envir = globalenv(), inherits = FALSE))
+      rm(".Random.seed", envir = globalenv()), add = TRUE)
+  }
   
   ns.knot <- unlist(ns.knot)
   
@@ -324,6 +421,20 @@ wbart=function(
     rm(temp)
   }
   
+  # 0.0.5 warm start: the fit uses init's cutpoints (exact doubles) as xinfo
+  if (!is.null(init.state)) {
+    p.data <- nrow(x.train)
+    if (length(init.state$cutpoints) != p.data || (!is.null(init.state$p) && as.integer(init.state$p) != p.data))
+      stop(sprintf("Error: init was fitted with %d covariates, the data have %d (after removing constant columns).",
+                   length(init.state$cutpoints), p.data))
+    nc0 <- lengths(init.state$cutpoints)
+    if (any(nc0 < 1)) stop("Error: init has a covariate without cutpoints.")
+    xm <- matrix(NA_real_, p.data, max(nc0))
+    for (j in seq_len(p.data)) xm[j, seq_len(nc0[j])] <- init.state$cutpoints[[j]]
+    xinfo <- xm
+    numcut <- as.integer(nc0)
+  }
+
   p = nrow(x.train)
   np = ncol(x.test)
   
@@ -422,9 +533,19 @@ wbart=function(
     as.integer(ns.block),
     match(ns.block.M, c("draws", "secant")) - 1L,
     #thinning: every per-draw output is stored at every keepevery-th kept sweep
-    keepevery
+    keepevery,
+    #0.0.5: subject weights (C++ subject order; length 0 = unweighted), warm-start state, evaluation only
+    subj.w.cpp,
+    init.state,
+    as.integer(eval.only)
   )
   
+  if (eval.only) {
+    res$subjId <- subj.id
+    res$subjW <- if (length(subj.w.cpp)) subj.w.cpp else rep(1, length(subj.id))
+    return(res)
+  }
+
   res$trainId <- unique(data$id)
   res$NsKnot <- ns.knot
   res$randomEffects <- random.effects   # FALSE: fitted without subject-level random effects (q = 0)
@@ -436,5 +557,10 @@ wbart=function(
   res$engineVersion <- tryCatch(as.character(utils::packageVersion("TVSurvBART")),
                                 error = function(e) NA_character_)
   res$baselineType <- baseline.type   # "spline" | "piecewise"; prediction wrappers forward it
+  # 0.0.5: the final state also records the baseline knots (checked by a warm start);
+  # subject order of the C++ sampler and the subject weights used (1 = unweighted)
+  res$finalState$nsKnot <- ns.knot
+  res$subjId <- subj.id
+  res$subjW <- if (length(subj.w.cpp)) subj.w.cpp else rep(1, length(subj.id))
   return(res)
 }

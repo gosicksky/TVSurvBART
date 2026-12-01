@@ -18,6 +18,7 @@
  */
 
 #include "tree.h"
+#include <set>
 
 //--------------------
 // node id
@@ -327,15 +328,41 @@ std::istream& operator>>(std::istream& is, tree& t)
       //cout << ">> error: unable to read number of nodes" << endl;
       return is;
    }
+   // 0.0.5: malformed text sets failbit (the callers check the stream) instead of
+   // building a broken tree: a tree has at least its root
+   if(nn == 0) { is.setstate(std::ios::failbit); return is; }
 
    //read in vector of node information----------
-   std::vector<node_info> nv(nn);
+   // 0.0.5: grow the list as nodes are read, so a corrupt node count cannot force a
+   // huge allocation; a count larger than the text runs out of input and fails
+   std::vector<node_info> nv;
+   nv.reserve(nn < 4096 ? nn : 4096);
    for(size_t i=0;i!=nn;i++) {
-      is >> nv[i].id >> nv[i].v >> nv[i].c >> nv[i].theta;
+      node_info ni;
+      is >> ni.id >> ni.v >> ni.c >> ni.theta;
       if(!is) {
          //cout << ">> error: unable to read node info, on node  " << i+1 << endl;
          return is;
       }
+      nv.push_back(ni);
+   }
+   // 0.0.5: check the node ids before any pointer is set, so a malformed text leaves t
+   // a single null node (tonull() and the destructor assume a full binary tree). The
+   // first node is the root (id 1); every other node comes after its parent (id/2) and
+   // has a new id (ids 0 and 1 fail here); every non-root node has its sibling, so no
+   // node has exactly one child.
+   {
+      std::set<size_t> ids;
+      bool ok = (nv[0].id == 1);
+      if(ok) ids.insert(1);
+      for(size_t i=1; ok && i!=nv.size(); i++) {
+         tid = nv[i].id;
+         ok = ids.count(tid/2) > 0 && ids.count(tid) == 0;
+         if(ok) ids.insert(tid);
+      }
+      for(std::set<size_t>::iterator it=ids.begin(); ok && it!=ids.end(); ++it)
+         if(*it != 1 && ids.count(*it ^ (size_t)1) == 0) ok = false;
+      if(!ok) { is.setstate(std::ios::failbit); return is; }
    }
    //first node has to be the top one
    pts[1] = &t; //careful! this is not the first pts, it is pointer of id 1.

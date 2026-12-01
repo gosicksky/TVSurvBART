@@ -14,10 +14,10 @@ remotes::install_github("gosicksky/TVSurvBART")
 
 # or from the source package in this repository (download it first; dependencies are not installed automatically)
 install.packages(c("Rcpp", "RcppEigen", "BH", "dplyr", "mvtnorm", "nnet"))
-install.packages("TVSurvBART_0.0.4.tar.gz", repos = NULL, type = "source")
+install.packages("TVSurvBART_0.0.5.tar.gz", repos = NULL, type = "source")
 ```
 
-You need R >= 4.1 and a C++ compiler. With `install_github` the dependencies (Rcpp, RcppEigen, BH, dplyr, mvtnorm, nnet) are installed automatically. The package has been built and tested on macOS (arm64). The same sampler, under its earlier name CoxBARTserver (0.0.3.1 for the fits with random effects, 0.0.4 for those without), ran the paper's simulations on Linux. Each function has a help page (`?wbart`, `?pwbart`, `?pwbart_grid`, `?predict.wbart`, `?convert_start_stop`); the main arguments are summarised below.
+You need R >= 4.1 and a C++ compiler. With `install_github` the dependencies (Rcpp, RcppEigen, BH, dplyr, mvtnorm, nnet) are installed automatically. The package has been built and tested on macOS (arm64). The same sampler, under its earlier name CoxBARTserver (0.0.3.1 for the fits with random effects, 0.0.4 for those without), ran the paper's simulations on Linux; CoxBARTserver 0.0.5 ran the weighted, warm-started refits (`subj.w`, `init`) of a simulation study of marginal structural models for the restricted mean survival time (RMST). Each function has a help page (`?wbart`, `?pwbart`, `?pwbart_grid`, `?predict.wbart`, `?convert_start_stop`); the main arguments are summarised below.
 
 ## Quick start
 
@@ -132,10 +132,11 @@ For a piecewise-constant baseline use `baseline.type = "piecewise", pw.shape = 0
 | `nskip`, `ndpost`, `keepevery` | `100`, `1000`, `1` | Burn-in sweeps, stored draws, thinning (`nskip + ndpost * keepevery` sweeps in total). Most step sizes adapt only at every 500th burn-in sweep, so use `nskip >= 500`. |
 | `nkeeptrain`, `nkeeptreedraws` | `ndpost` | Stored rows of `yhat.train` and stored tree draws (the latter must equal `ndpost` for prediction). |
 | `printevery` | `100` | Progress-line frequency. |
+| `subj.w`, `init`, `eval.only` | `NULL`, `NULL`, `FALSE` | Piecewise baseline without random effects only: per-subject likelihood weights, a warm start from an earlier fit (version 0.0.5 or later) or its `$finalState`, and the likelihood quantities at the state of `init` without any sweep; see `?wbart`. |
 
 Not used: `test.data`, `ns.degree`, `sparse`, `theta`, `omega`, `a`, `b`, `rho`, `sigest`, `sigdf`, `sigquant`, `k`, `sigmaf`, `lambda`, `nkeeptest`, `nkeeptestmean`. `transposed` is internal; leave it at `FALSE`.
 
-`wbart()` returns a plain list. `cumHazard` (given each draw's $b_i$) and `yhat.train` (the tree factor) are draws x rows of the internal long data, which has one row per interval start plus one final row per subject. It also holds `nsDraws` (baseline coefficients; log heights for the piecewise baseline), `reCoefDraws` ($b_i$, one block of subjects per draw), `reCoefCovDraws` ($\Sigma_b$, one block per draw), `treedraws`, `randomEffects` and `engineVersion`; without random effects the random-effect matrices have no columns. Call `set.seed()` before `wbart()` to reproduce a chain.
+`wbart()` returns a plain list. `cumHazard` (given each draw's $b_i$) and `yhat.train` (the tree factor) are draws x rows of the internal long data, which has one row per interval start plus one final row per subject. It also holds `nsDraws` (baseline coefficients; log heights for the piecewise baseline), `reCoefDraws` ($b_i$, one block of subjects per draw), `reCoefCovDraws` ($\Sigma_b$, one block per draw), `treedraws`, `randomEffects`, `engineVersion`, `finalState` (the state after the last sweep, for warm starts), `subjId` and `subjW` (the sampler's subject order and the subject weights used); without random effects the random-effect matrices have no columns. Call `set.seed()` before `wbart()` to reproduce a chain.
 
 ### Prediction
 
@@ -155,9 +156,11 @@ Not used: `test.data`, `ns.degree`, `sparse`, `theta`, `omega`, `a`, `b`, `rho`,
 
 [`simulation/`](simulation/) contains the paper's two simulation studies as plain R scripts, `sim1.R` (Simulation I: PH, non-PH and irregular visits) and `sim2.R` (Simulation II). Each one generates the data, fits TVSurvBART, CoxPH, the adapted frailty Cox model and a random survival forest, and computes the paper's criteria along landmark, complete and carried-forward paths; `sim1.R` also runs the random-effect ablation and the prior sensitivity analysis, and `sim2.R` the ablation. For example, `Rscript sim1.R 1 --quick` is a quick test of one replicate. The folder is not part of the R package; see [`simulation/README.md`](simulation/README.md).
 
+[`simulation_rmst/`](simulation_rmst/) contains the simulation study of the paper on marginal structural models for the restricted mean survival time (RMST) with TVSurvBART weights: `sim1.R` (point estimation of strategy-specific RMSTs) and `sim2.R` (interval calibration of the coupled Bayesian bootstrap, which refits TVSurvBART with `subj.w` and `init`). For example, `Rscript sim1.R 1 --quick` is a quick test of one replicate. This folder is not part of the R package either; see [`simulation_rmst/README.md`](simulation_rmst/README.md).
+
 ## Version history
 
-See [NEWS.md](NEWS.md). TVSurvBART 0.0.4 adds fits without random effects (`random.effects = FALSE`); with random effects its results equal those of 0.0.3.1 bit for bit. TVSurvBART 0.0.3.1 is the engine previously distributed as CoxBARTserver 0.0.3.1, renamed.
+See [NEWS.md](NEWS.md). TVSurvBART 0.0.5 adds per-subject likelihood weights (`subj.w`), warm starts (`init`) and the evaluation of the likelihood at a stored state (`eval.only`) for fits without random effects with the piecewise baseline, as in CoxBARTserver 0.0.5; without them its results equal those of 0.0.4 bit for bit. TVSurvBART 0.0.4 adds fits without random effects (`random.effects = FALSE`); with random effects its results equal those of 0.0.3.1 bit for bit. TVSurvBART 0.0.3.1 is the engine previously distributed as CoxBARTserver 0.0.3.1, renamed.
 
 ## License
 
