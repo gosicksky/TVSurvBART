@@ -17,6 +17,14 @@
  *  https://www.R-project.org/Licenses/GPL-2
  */
 
+// No floating-point contraction (fused multiply-add) in this file, so the draws do
+// not depend on whether the compiler fuses multiply-adds.  GCC does not fuse on
+// x86-64 without -mfma; a build that does contract is detected at run time
+// (gk61::contractionDetected()).
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+
 #include "bartfuns.h"
 
 //--------------------------------------------------

@@ -4,4 +4,4 @@ importFrom(dplyr, "%>%", filter, group_by, mutate, n, row_number, select, slice_
 importFrom(nnet, class.ind)
 importFrom(stats, quantile)
 importFrom(utils, globalVariables)
-exportPattern("^[[:alpha:]]+")
+export(wbart, pwbart, pwbart_grid, predict.wbart, convert_start_stop)

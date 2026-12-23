@@ -92,11 +92,12 @@ pwbart = function(
     dodraws=TRUE,
     n.gh=16L,            #Gauss-Hermite nodes/dim for unseen-subject RE integration (<=1: legacy single draw;
                          #ignored for a random.effects = FALSE fit, where every subject is deterministic)
-    nice=19L             #mc.pwbart only
+    nice=19L,            #mc.pwbart only
+    verbose=TRUE         #FALSE: discard what the engine prints
 )
 {
   a <- pwbart_inputs(data, object, transposed)
-  res = cpwbart(
+  res = engine_call(cpwbart(
     a$nsKnot, #natural-spline knot
     a$nsMean, #natural-spline mean
     a$trainId,	#the id for training data
@@ -115,7 +116,7 @@ pwbart = function(
     a$x.test,      #the test x
     mc.cores,   	#thread count
     as.integer(a$baselineType == "piecewise") #baseline type (0 = spline, 1 = piecewise)
-  )
+  ), verbose)
   return(res)
 }
 
@@ -134,11 +135,12 @@ pwbart_grid = function(
     object,		#$treedraws from wbart
     n.gh=16L,            #Gauss-Hermite nodes/dim for unseen-subject RE integration (> 1; ignored for random.effects = FALSE)
     want.hazard=FALSE,   #also return hazard.test
-    transposed=FALSE
+    transposed=FALSE,
+    verbose=TRUE         #FALSE: discard what the engine prints
 )
 {
   a <- pwbart_inputs(data, object, transposed)
-  res = cpwbart_grid(
+  res = engine_call(cpwbart_grid(
     a$nsKnot, #natural-spline knot
     a$nsMean, #natural-spline mean
     a$trainId,	#the id for training data
@@ -156,7 +158,7 @@ pwbart_grid = function(
     a$x.test,      #the test x
     as.integer(a$baselineType == "piecewise"), #baseline type (0 = spline, 1 = piecewise)
     as.logical(want.hazard)
-  )
+  ), verbose)
   if (isTRUE(res$fallback)) {
     ## the engine declined the shared-grid shortcut (a build that contracts
     ## floating-point multiply-adds, or a startup-check mismatch): one cpwbart call
@@ -165,10 +167,10 @@ pwbart_grid = function(
     n <- length(a$testId); J <- length(time_grid)
     ch <- hz <- NULL
     for (k in seq_len(J)) {
-      r <- cpwbart(a$nsKnot, a$nsMean, a$trainId, a$testId, a$treedraws, a$nsDraws,
+      r <- engine_call(cpwbart(a$nsKnot, a$nsMean, a$trainId, a$testId, a$treedraws, a$nsDraws,
                    a$reCoefDraws, a$reCoefCovDraws, a$reDegree, a$rePowers, a$reTimeScale,
                    as.integer(n.gh), rep(as.numeric(time_grid[k]), n), a$x.test.obs.time,
-                   a$x.test.index, a$x.test, 1L, as.integer(a$baselineType == "piecewise"))
+                   a$x.test.index, a$x.test, 1L, as.integer(a$baselineType == "piecewise")), verbose)
       if (is.null(ch)) {
         ch <- array(0, c(nrow(r$cumHazard.test), n, J))
         if (want.hazard) hz <- ch

@@ -8,16 +8,24 @@ TVSurvBART is a continuous-time survival model for longitudinal data in counting
 
 ## Installation
 
+The release on [CRAN](https://CRAN.R-project.org/package=TVSurvBART) (0.0.4):
+
+```r
+install.packages("TVSurvBART")
+```
+
+The version in this repository (0.0.6), which gives the same fits and predictions and adds the arguments `subj.w`, `init` and `eval.only` of `wbart()`:
+
 ```r
 # install.packages("remotes")
 remotes::install_github("gosicksky/TVSurvBART")
 
 # or from the source package in this repository (download it first; dependencies are not installed automatically)
 install.packages(c("Rcpp", "RcppEigen", "BH", "dplyr", "mvtnorm", "nnet"))
-install.packages("TVSurvBART_0.0.5.tar.gz", repos = NULL, type = "source")
+install.packages("TVSurvBART_0.0.6.tar.gz", repos = NULL, type = "source")
 ```
 
-You need R >= 4.1 and a C++ compiler. With `install_github` the dependencies (Rcpp, RcppEigen, BH, dplyr, mvtnorm, nnet) are installed automatically. The package has been built and tested on macOS (arm64). The same sampler, under its earlier name CoxBARTserver (0.0.3.1 for the fits with random effects, 0.0.4 for those without), ran the paper's simulations on Linux; CoxBARTserver 0.0.5 ran the weighted, warm-started refits (`subj.w`, `init`) of a simulation study of marginal structural models for the restricted mean survival time (RMST). Each function has a help page (`?wbart`, `?pwbart`, `?pwbart_grid`, `?predict.wbart`, `?convert_start_stop`); the main arguments are summarised below.
+You need R >= 4.1, and a C++ compiler to install from source. With `install_github` the dependencies (Rcpp, RcppEigen, BH, dplyr, mvtnorm, nnet) are installed automatically. The CRAN release has been checked on Linux, macOS and Windows. The same sampler, under its earlier name CoxBARTserver (0.0.3.1 for the fits with random effects, 0.0.4 for those without), ran the paper's simulations on Linux; CoxBARTserver 0.0.5 ran the weighted, warm-started refits (`subj.w`, `init`) of a simulation study of marginal structural models for the restricted mean survival time (RMST). Each function has a help page (`?wbart`, `?pwbart`, `?pwbart_grid`, `?predict.wbart`, `?convert_start_stop`); the main arguments are summarised below.
 
 ## Quick start
 
@@ -46,11 +54,9 @@ dat <- do.call(rbind, lapply(1:200, sim_subject))
 ## Fit: spline baseline, random intercept and slope on t / tau (short chain for illustration)
 m  <- 50
 sF <- log(1000) / (qnorm(0.975) * sqrt(2))                   # leaf-prior scale of the paper
-log <- capture.output(                                       # silences the sampler's output
-  fit <- wbart(dat, start.stop = TRUE, ntree = m, c = m / sF^2 + 0.5, d = m / sF^2,
-               ns.knot = 0:4, re.max.power = 1, re.time.scale = tau, reHW.A = 5,
-               nskip = 1000, ndpost = 1000)
-)
+fit <- wbart(dat, start.stop = TRUE, ntree = m, c = m / sF^2 + 0.5, d = m / sF^2,
+             ns.knot = 0:4, re.max.power = 1, re.time.scale = tau, reHW.A = 5,
+             nskip = 1000, ndpost = 1000, verbose = FALSE)
 
 ## Survival curves of two new subjects (random effect integrated out)
 new <- data.frame(id   = rep(c(901, 902), each = 3),
@@ -58,7 +64,7 @@ new <- data.frame(id   = rep(c(901, 902), each = 3),
                   x1   = c(-1, -.6, -.2,  1, 1.4, 1.8),
                   x2   = rep(c(0, 1.5), each = 3),
                   x3   = rep(c(0, 1), each = 3))
-log  <- capture.output(pred <- pwbart_grid(c(1, 2, 3, 4), new, fit))
+pred <- pwbart_grid(c(1, 2, 3, 4), new, fit, verbose = FALSE)
 S    <- exp(-pred$cumHazard.test)                            # draws x subjects x times
 round(apply(S, 2:3, mean), 3)                                # posterior mean S(t)
 apply(S, 2:3, quantile, c(.025, .975))                       # 95% credible bands
@@ -69,11 +75,10 @@ This takes about 15 s on a laptop. The posterior mean survival at t = 1, 2, 3, 4
 The same model without random effects, $\lambda(t \mid x) = \lambda_0(t) f(x)$:
 
 ```r
-log <- capture.output(
-  fit0 <- wbart(dat, start.stop = TRUE, random.effects = FALSE, ntree = m,
-                c = m / sF^2 + 0.5, d = m / sF^2, ns.knot = 0:4, nskip = 1000, ndpost = 1000)
-)
-log <- capture.output(pred0 <- pwbart_grid(c(1, 2, 3, 4), new, fit0))
+fit0 <- wbart(dat, start.stop = TRUE, random.effects = FALSE, ntree = m,
+              c = m / sF^2 + 0.5, d = m / sF^2, ns.knot = 0:4, nskip = 1000, ndpost = 1000,
+              verbose = FALSE)
+pred0 <- pwbart_grid(c(1, 2, 3, 4), new, fit0, verbose = FALSE)
 round(apply(exp(-pred0$cumHazard.test), 2:3, mean), 3)       # 0.933 0.845 0.777 0.709 / 0.720 0.534 0.412 0.318
 ```
 
@@ -132,6 +137,7 @@ For a piecewise-constant baseline use `baseline.type = "piecewise", pw.shape = 0
 | `nskip`, `ndpost`, `keepevery` | `100`, `1000`, `1` | Burn-in sweeps, stored draws, thinning (`nskip + ndpost * keepevery` sweeps in total). Most step sizes adapt only at every 500th burn-in sweep, so use `nskip >= 500`. |
 | `nkeeptrain`, `nkeeptreedraws` | `ndpost` | Stored rows of `yhat.train` and stored tree draws (the latter must equal `ndpost` for prediction). |
 | `printevery` | `100` | Progress-line frequency. |
+| `verbose` | `TRUE` | `FALSE` prints nothing. Messages and warnings are issued either way. |
 | `subj.w`, `init`, `eval.only` | `NULL`, `NULL`, `FALSE` | Piecewise baseline without random effects only: per-subject likelihood weights, a warm start from an earlier fit (version 0.0.5 or later) or its `$finalState`, and the likelihood quantities at the state of `init` without any sweep; see `?wbart`. |
 
 Not used: `test.data`, `ns.degree`, `sparse`, `theta`, `omega`, `a`, `b`, `rho`, `sigest`, `sigdf`, `sigquant`, `k`, `sigmaf`, `lambda`, `nkeeptest`, `nkeeptestmean`. `transposed` is internal; leave it at `FALSE`.
@@ -142,8 +148,8 @@ Not used: `test.data`, `ns.degree`, `sparse`, `theta`, `omega`, `a`, `b`, `rho`,
 
 | Function | Arguments | Returns |
 |---|---|---|
-| `pwbart(target_time, data, object, n.gh = 16)` | `target_time`: one time per subject, in ascending id order (not recycled). `data`: prediction data. `object`: the fit. `n.gh`: Gauss–Hermite nodes per random-effect dimension for new subjects (pass by name). | `cumHazard.test` and `hazard.test` (draws x subjects), `yhat.test` (draws x rows). |
-| `pwbart_grid(time_grid, data, object, n.gh = 16, want.hazard = FALSE)` | `time_grid`: times shared by all subjects. `want.hazard`: also return the hazard. | `cumHazard.test` (draws x subjects x times), plus `hazard.test`. |
+| `pwbart(target_time, data, object, n.gh = 16, verbose = TRUE)` | `target_time`: one time per subject, in ascending id order (not recycled). `data`: prediction data. `object`: the fit. `n.gh`: Gauss–Hermite nodes per random-effect dimension for new subjects (pass by name). | `cumHazard.test` and `hazard.test` (draws x subjects), `yhat.test` (draws x rows). |
+| `pwbart_grid(time_grid, data, object, n.gh = 16, want.hazard = FALSE, verbose = TRUE)` | `time_grid`: times shared by all subjects. `want.hazard`: also return the hazard. | `cumHazard.test` (draws x subjects x times), plus `hazard.test`. |
 | `predict.wbart(object, target_time, newdata, ...)` | As `pwbart()`; `...` is passed on (e.g. `n.gh`). | The value of `pwbart()`. |
 | `convert_start_stop(data)` | Start-stop data `id, start, stop, death, covariates...`. | The long format `id, time, event, covariates...` used by `wbart()`. |
 
@@ -160,8 +166,8 @@ Not used: `test.data`, `ns.degree`, `sparse`, `theta`, `omega`, `a`, `b`, `rho`,
 
 ## Version history
 
-See [NEWS.md](NEWS.md). TVSurvBART 0.0.5 adds per-subject likelihood weights (`subj.w`), warm starts (`init`) and the evaluation of the likelihood at a stored state (`eval.only`) for fits without random effects with the piecewise baseline, as in CoxBARTserver 0.0.5; without them its results equal those of 0.0.4 bit for bit. TVSurvBART 0.0.4 adds fits without random effects (`random.effects = FALSE`); with random effects its results equal those of 0.0.3.1 bit for bit. TVSurvBART 0.0.3.1 is the engine previously distributed as CoxBARTserver 0.0.3.1, renamed.
+See [NEWS.md](NEWS.md). TVSurvBART 0.0.6 brings the changes of the CRAN release 0.0.4 into this repository and aligns the simulation scripts with the paper; its fits and predictions equal those of 0.0.5 bit for bit. TVSurvBART 0.0.5 adds per-subject likelihood weights (`subj.w`), warm starts (`init`) and the evaluation of the likelihood at a stored state (`eval.only`) for fits without random effects with the piecewise baseline, as in CoxBARTserver 0.0.5; without them its results equal those of 0.0.4 bit for bit. TVSurvBART 0.0.4 adds fits without random effects (`random.effects = FALSE`); with random effects its results equal those of 0.0.3.1 bit for bit. TVSurvBART 0.0.3.1 is the engine previously distributed as CoxBARTserver 0.0.3.1, renamed.
 
 ## License
 
-GPL (>= 3); see [LICENSE.md](LICENSE.md). The tree sampler and the R front end derive from the BART R package by Robert McCulloch and Rodney Sparapani (GPL >= 2).
+GPL (>= 3); see [LICENSE.md](LICENSE.md). The tree sampler and the R front end derive from the BART R package by Robert McCulloch, Rodney Sparapani and Charles Spanbauer (GPL >= 2).

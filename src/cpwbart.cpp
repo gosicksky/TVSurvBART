@@ -25,6 +25,14 @@ library(LaplacesDemon)
 library(MASS)
 */
 
+// No floating-point contraction (fused multiply-add) in this file, so the draws do
+// not depend on whether the compiler fuses multiply-adds.  GCC does not fuse on
+// x86-64 without -mfma; a build that does contract is detected at run time
+// (gk61::contractionDetected()).
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+
 #include "tree.h"
 #include "treefuns.h"
 #include "gk61.h"
@@ -394,13 +402,15 @@ RcppExport SEXP cpwbart(
   
   // Map each test subject to its training index (-1 if unseen / out-of-sample).
   std::vector<int> trainLocOfTest(testNum, -1);
-  for (size_t j = 0; j < (size_t)testNum; ++j)
+  for (size_t j = 0; j < (size_t)testNum; ++j) {
     for (size_t k = 0; k < (size_t)trainNum; ++k)
       if (itestId[j] == itrainId[k]) { trainLocOfTest[j] = (int)k; break; }
+  }
       
       bool anyUnseen = false;
-      for (size_t j = 0; j < (size_t)testNum; ++j)
+      for (size_t j = 0; j < (size_t)testNum; ++j) {
         if (trainLocOfTest[j] < 0) { anyUnseen = true; break; }
+      }
         
         if (noRE) anyUnseen = false;   // q = 0: no GH rule / Sigma needed (as in cpwbart_grid)
         

@@ -27,8 +27,8 @@ public:
                  std::vector<size_t>& nv, std::vector<double>& pv, bool aug, rn& gen,
                  double *fnoh, double *vij, double *ui, tree::tree_cp *leaf);
   
-  survivalBART() : logBART(), nsDegree(0), nsKnots(NULL), nKnots(0), nNsBasis(0), maxReDegree(0), nReCoef(0), rePowers(NULL), reTimeScale(1.0), nsCoef(NULL), reCoef(NULL), reCoefCov(NULL), reCovAux(NULL), vij(NULL), ui(NULL), reLoglik(NULL), reLoglikValid(false), cumHazard(NULL), reNcp(1), ncpScale(0.1), ncpShapeSet(false), ncpShapeInit(false), ncpAccept(0.0), ncpTried(0.0), ncpAcceptTotal(0.0), ncpTriedTotal(0.0), ncpCount(0.0), baselineType(0), pwShape(0.1), pwRate(0.1), gmStep(0.1), gmAccept(0.0) {}
-  survivalBART(size_t m) : logBART(m), nsDegree(0), nsKnots(NULL), nKnots(0), nNsBasis(0), maxReDegree(0), nReCoef(0), rePowers(NULL), reTimeScale(1.0), nsCoef(NULL), reCoef(NULL), reCoefCov(NULL), reCovAux(NULL), vij(NULL), ui(NULL), reLoglik(NULL), reLoglikValid(false), cumHazard(NULL), reNcp(1), ncpScale(0.1), ncpShapeSet(false), ncpShapeInit(false), ncpAccept(0.0), ncpTried(0.0), ncpAcceptTotal(0.0), ncpTriedTotal(0.0), ncpCount(0.0), baselineType(0), pwShape(0.1), pwRate(0.1), gmStep(0.1), gmAccept(0.0) {}
+  survivalBART() : logBART(), nsDegree(0), nsKnots(NULL), nNsBasis(0), nKnots(0), maxReDegree(0), nReCoef(0), rePowers(NULL), reTimeScale(1.0), nsCoef(NULL), reCoef(NULL), reCoefCov(NULL), reCovAux(NULL), ui(NULL), vij(NULL), reLoglik(NULL), reLoglikValid(false), cumHazard(NULL), reNcp(1), ncpScale(0.1), ncpShapeSet(false), ncpShapeInit(false), ncpAccept(0.0), ncpTried(0.0), ncpAcceptTotal(0.0), ncpTriedTotal(0.0), ncpCount(0.0), baselineType(0), pwShape(0.1), pwRate(0.1), gmStep(0.1), gmAccept(0.0) {}
+  survivalBART(size_t m) : logBART(m), nsDegree(0), nsKnots(NULL), nNsBasis(0), nKnots(0), maxReDegree(0), nReCoef(0), rePowers(NULL), reTimeScale(1.0), nsCoef(NULL), reCoef(NULL), reCoefCov(NULL), reCovAux(NULL), ui(NULL), vij(NULL), reLoglik(NULL), reLoglikValid(false), cumHazard(NULL), reNcp(1), ncpScale(0.1), ncpShapeSet(false), ncpShapeInit(false), ncpAccept(0.0), ncpTried(0.0), ncpAcceptTotal(0.0), ncpTriedTotal(0.0), ncpCount(0.0), baselineType(0), pwShape(0.1), pwRate(0.1), gmStep(0.1), gmAccept(0.0) {}
   ~survivalBART() {
     if(ui) delete[] ui;
     if(vij) delete[] vij;
@@ -2172,8 +2172,9 @@ void survivalBART::pwSuff(std::vector<double>& dk, std::vector<double>& Ek) {
   Ek.assign(J, 0.0);
   
   // Event counts per bin (data-fixed; O(nSubject), recomputed for simplicity).
-  for(int i=0; i<nSubject; i++)
+  for(int i=0; i<nSubject; i++) {
     if(xEvent[(int)xIndex[i+1]] > 0.0) dk[pwBin(y[i])] += wOn ? subjWv[i] : 1.0;
+  }
     
     // Hazard-weighted exposures per bin: split each inter-observation interval at
     // the cutpoints; within a segment only exp(RE) varies (smooth), so GK61 is

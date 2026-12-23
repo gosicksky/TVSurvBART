@@ -17,6 +17,14 @@
  *  https://www.R-project.org/Licenses/GPL-2
  */
 
+// No floating-point contraction (fused multiply-add) in this file, so the draws do
+// not depend on whether the compiler fuses multiply-adds.  GCC does not fuse on
+// x86-64 without -mfma; a build that does contract is detected at run time
+// (gk61::contractionDetected()).
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+
 #include "survivalBART.h"
 
 #define TRDRAW(a, b) trdraw(a, b)
@@ -477,7 +485,7 @@ RcppExport SEXP cwbart(
   xinfo& xi = bm.getxinfo();
   
   for(size_t i=0;i<(nd+burn);i++) {
-    if(i%printevery==0) printf("done %zu (out of %lu)\n",i,nd+burn);
+    if(i%printevery==0) printf("done %zu (out of %zu)\n",i,nd+burn);
     if(i==(burn/2)&&dart) bm.startdart();
     //draw bart
     bm.draw(sigma,i,burn,gen);

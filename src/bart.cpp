@@ -17,13 +17,21 @@
  *  https://www.R-project.org/Licenses/GPL-2
  */
 
+// No floating-point contraction (fused multiply-add) in this file, so the draws do
+// not depend on whether the compiler fuses multiply-adds.  GCC does not fuse on
+// x86-64 without -mfma; a build that does contract is detected at run time
+// (gk61::contractionDetected()).
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+
 #include "bart.h"
 
 //--------------------------------------------------
 //constructor
-bart::bart():m(200),t(m),pi(),p(0),n(0),x(0),y(0),xi(),allfit(0),r(0),ftemp(0),nodeid(0),fnoh(0),di(),dartOn(false),accept(0.),grp(0), aug(0) {}
-bart::bart(size_t im):m(im),t(m),pi(),p(0),n(0),x(0),y(0),xi(),allfit(0),r(0),ftemp(0),nodeid(0),fnoh(0),di(),dartOn(false),accept(0.),grp(0), aug(0) {}
-bart::bart(const bart& ib):m(ib.m),t(m),pi(ib.pi),p(0),n(0),x(0),y(0),xi(),allfit(0),r(0),ftemp(0),nodeid(0),fnoh(0),di(),dartOn(false),accept(0.),grp(0), aug(0)
+bart::bart():m(200),t(m),pi(),p(0),n(0),x(0),y(0),xi(),allfit(0),r(0),ftemp(0),nodeid(0),fnoh(0),di(),dartOn(false),aug(0),accept(0.),grp(0) {}
+bart::bart(size_t im):m(im),t(m),pi(),p(0),n(0),x(0),y(0),xi(),allfit(0),r(0),ftemp(0),nodeid(0),fnoh(0),di(),dartOn(false),aug(0),accept(0.),grp(0) {}
+bart::bart(const bart& ib):m(ib.m),t(m),pi(ib.pi),p(0),n(0),x(0),y(0),xi(),allfit(0),r(0),ftemp(0),nodeid(0),fnoh(0),di(),dartOn(false),aug(0),accept(0.),grp(0)
 {
   this->t = ib.t;
 }
@@ -108,9 +116,9 @@ void bart::setdata(size_t p, size_t n, size_t nSubject, double *x, double *xObsT
   }
   
   printf("Bart setdata\n");
-  printf("p: %d\n", p);
-  printf("n: %d\n", n);
-  printf("nSubject: %d\n", nSubject);
+  printf("p: %d\n", (int)p);
+  printf("n: %d\n", (int)n);
+  printf("nSubject: %d\n", (int)nSubject);
   for(size_t i=0; i<n * p; i++){
     printf("x: %f\n", *(x+i));
   }

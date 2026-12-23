@@ -20,9 +20,9 @@ wbart(data, test.data = NULL, start.stop = FALSE,
       power = 2, base = 0.95, sigmaf = NA, lambda = 1,
       ntree = 200L, numcut = 100L,
       ndpost = 1000L, nskip = 100L, keepevery = 1L,
-      nkeeptrain = ndpost, nkeeptest = ndpost, nkeeptestmean = ndpost, nkeeptreedraws = ndpost,
-      printevery = 100L, transposed = FALSE,
-      subj.w = NULL, init = NULL, eval.only = FALSE)
+      nkeeptrain = ndpost, nkeeptest = ndpost, nkeeptestmean = ndpost,
+      nkeeptreedraws = ndpost, printevery = 100L, transposed = FALSE,
+      verbose = TRUE, subj.w = NULL, init = NULL, eval.only = FALSE)
 }
 \arguments{
 \item{data}{Data frame or matrix, read by column position (names are ignored). With \code{start.stop = TRUE}: \code{id, start, stop, death, covariates...}, one row per interval \eqn{(start, stop]} with constant covariates. With \code{start.stop = FALSE}: \code{id, time, event, covariates...}, one row per measurement time with \code{event = 0}, then a final row per subject at its exit time with \code{event} 0/1 that repeats the previous row's covariates. Ids must be integer-valued; rows of the long format must be sorted by id and time. At least two non-constant covariate columns (numeric or factor) are needed.}
@@ -61,8 +61,9 @@ wbart(data, test.data = NULL, start.stop = FALSE,
 \item{nkeeptrain}{Number of stored rows of \code{yhat.train} (0 or a divisor of \code{ndpost}).}
 \item{nkeeptest, nkeeptestmean}{Refer to an internal placeholder; leave at the default.}
 \item{nkeeptreedraws}{Number of stored tree draws; must equal \code{ndpost} for prediction.}
-\item{printevery}{Print a progress line every \code{printevery} sweeps. The sampler prints much more; wrap the call in \code{capture.output()} to silence it.}
+\item{printevery}{With \code{verbose = TRUE}, print a progress line every \code{printevery} sweeps.}
 \item{transposed}{Internal; leave at \code{FALSE}.}
+\item{verbose}{Logical. \code{TRUE} (the default) prints the settings, progress and timing of the sampler; \code{FALSE} prints nothing. Messages and warnings are issued either way.}
 \item{subj.w}{Optional per-subject likelihood weights (\code{random.effects = FALSE} and \code{baseline.type = "piecewise"} only): one finite weight \eqn{r_i \ge 0}{r_i >= 0} per subject with a positive sum, either unnamed in \code{sort(unique(id))} order or named by subject id (names of subjects that are not in the data are ignored). \eqn{r_i} multiplies the event indicators and the exposure integrals of all of subject \eqn{i}'s records in the likelihood, i.e. in the leaf statistics of the trees and in the update of the piecewise baseline. The priors, the level shift and the minimum leaf size of a birth proposal (5 rows of the internal long data per child, counted unweighted) are unchanged, and subjects with \eqn{r_i = 0} stay in the data. \code{NULL} (the default) fits without weights.}
 \item{init}{Optional warm start (\code{random.effects = FALSE} and \code{baseline.type = "piecewise"} only): a fit of version 0.0.5 or later, or its \code{finalState}. The fit uses the covariate cutpoints of \code{init}, starts from its trees, baseline log heights and level-shift proposal step, and then runs \code{nskip + ndpost * keepevery} sweeps. \code{init} must have the same number of trees, the same number of covariates (after constant columns are dropped) and the same \code{ns.knot}, and \code{xinfo} cannot be given as well. \code{init} is not modified.}
 \item{eval.only}{\code{TRUE} (needs \code{init}): run no sweep and draw no random number, and return the likelihood quantities of the sampler at the state of \code{init} (see Value) instead of a fit.}
@@ -111,33 +112,33 @@ sim_subject <- function(id) {
   data.frame(id = id, start = v[1:k], stop = c(v[1:k], Y)[-1],
              death = c(rep(0, k - 1), as.numeric(Tev <= Y)), x1 = x1[1:k], x2 = x2)
 }
-dat <- do.call(rbind, lapply(1:60, sim_subject))
-log <- capture.output(
-  fit <- wbart(dat, start.stop = TRUE, ntree = 20, c = 20 / 2.49^2 + 0.5, d = 20 / 2.49^2,
-               ns.knot = 0:3, re.time.scale = 3, reHW.A = 5, nskip = 100, ndpost = 100)
-)
+dat <- do.call(rbind, lapply(1:30, sim_subject))
+## a short chain keeps the example fast; real analyses need nskip >= 500
+fit <- wbart(dat, start.stop = TRUE, ntree = 20, c = 20 / 2.49^2 + 0.5, d = 20 / 2.49^2,
+             ns.knot = 0:3, re.time.scale = 3, reHW.A = 5, nskip = 50, ndpost = 50,
+             verbose = FALSE)
 dim(fit$cumHazard)
 
 ## survival of a new subject on a time grid
 new <- data.frame(id = 999, time = c(0, 1, 2), x1 = c(0, 0.3, 0.6), x2 = 1)
-log <- capture.output(pred <- pwbart_grid(c(1, 2, 3), new, fit))
+pred <- pwbart_grid(c(1, 2, 3), new, fit, verbose = FALSE)
 colMeans(exp(-pred$cumHazard.test[, 1, ]))
 
 ## the same model without random effects
-log <- capture.output(
-  fit0 <- wbart(dat, start.stop = TRUE, random.effects = FALSE, ntree = 20,
-                c = 20 / 2.49^2 + 0.5, d = 20 / 2.49^2, ns.knot = 0:3, nskip = 100, ndpost = 100)
-)
+fit0 <- wbart(dat, start.stop = TRUE, random.effects = FALSE, ntree = 20,
+              c = 20 / 2.49^2 + 0.5, d = 20 / 2.49^2, ns.knot = 0:3, nskip = 50, ndpost = 50,
+              verbose = FALSE)
 fit0$randomEffects
-log <- capture.output(pred0 <- pwbart_grid(c(1, 2, 3), new, fit0))
+pred0 <- pwbart_grid(c(1, 2, 3), new, fit0, verbose = FALSE)
 colMeans(exp(-pred0$cumHazard.test[, 1, ]))
 
 ## subject weights and a warm start (piecewise baseline without random effects)
 args <- list(dat, start.stop = TRUE, random.effects = FALSE, baseline.type = "piecewise",
              ns.knot = 0:3, ntree = 20, c = 20 / 2.49^2 + 0.5, d = 20 / 2.49^2)
-log <- capture.output(fitp <- do.call(wbart, c(args, nskip = 100, ndpost = 50)))
+fitp <- do.call(wbart, c(args, nskip = 100, ndpost = 50, verbose = FALSE))
 w <- rexp(length(unique(dat$id)))
-log <- capture.output(refit <- do.call(wbart, c(args, list(subj.w = w, init = fitp), nskip = 20, ndpost = 50)))
+refit <- do.call(wbart, c(args, list(subj.w = w, init = fitp), nskip = 20, ndpost = 50,
+                          verbose = FALSE))
 dim(refit$yhat.train)
 ev <- do.call(wbart, c(args, list(subj.w = w, init = refit, eval.only = TRUE)))
 ev$loglik

@@ -1,3 +1,19 @@
+# TVSurvBART 0.0.6 (2026-12-22)
+
+TVSurvBART 0.0.4 has been on [CRAN](https://CRAN.R-project.org/package=TVSurvBART) since 2026-12-20. Version 0.0.6 combines that release with the additions of 0.0.5.
+
+## Package
+
+* The changes listed under "CRAN release" for 0.0.4 now also apply to the version in this repository; its versions 0.0.4 and 0.0.5 did not have them. In particular, `wbart()`, `pwbart()` and `pwbart_grid()` have the argument `verbose`, only the five documented functions are exported, and the quadrature cache is also compiled with BH 1.90, the version now on CRAN.
+* `verbose = FALSE` also works with `subj.w`, `init` and `eval.only`. In `wbart()` these three arguments now come after `verbose`, which keeps the argument order of the CRAN release.
+* Fits, predictions and the random-number state afterwards are the same bit for bit as in the CRAN release and in 0.0.5 (checked for spline and piecewise baselines, with and without random effects, with a time input to the trees, and for weighted, warm-started and `eval.only` calls).
+
+## Simulation code
+
+* `simulation/sim1.R` and `simulation/sim2.R`: the test log score follows Appendix A.3 of the paper. Every method is scored on the same fixed grid cells, and a survival curve that is flat over the cell of an observed event scores -Inf. Before, such a cell was widened for that method until its probability was positive. `summary_sim*_logscore.csv` averages the paired differences (first minus second method, as in the paper's tables) over the replicates in which both scores are finite (`n_finite` of `n_rep`) and no longer compares the random survival forest. `summary_sim*_fixed.csv` counts the replicates with a score of -Inf (`n_logscore_inf`). The other criteria are unchanged.
+* Result files written by the earlier scripts hold the old score of CoxPH, the frailty Cox model and the forest. Existing files are skipped, so delete the files of these methods and run them again.
+* Tables, figures and appendices are numbered as in the current version of the paper.
+
 # TVSurvBART 0.0.5 (2026-12-01)
 
 ## Subject weights, warm starts and evaluation at a stored state
@@ -31,6 +47,15 @@
 
 * `pwbart_inputs()` checks that `rePowers` matches the columns of `reCoefDraws` and `reCoefCovDraws` before the compiled code reads them, and derives a missing `rePowers` as `seq_len(ncol(reCoefDraws)) - 1`.
 * The compiled code takes pointers into possibly empty random-effect vectors with `begin()`, so the empty design is well defined.
+
+## CRAN release
+
+* `wbart()`, `pwbart()` and `pwbart_grid()` gain `verbose` (default `TRUE`): `verbose = FALSE` discards everything the compiled code prints, and `predict.wbart()` passes it on to `pwbart()`. The notes of `wbart()` on adjusted `nkeep*` arguments are now messages.
+* Only `wbart()`, `pwbart()`, `pwbart_grid()`, `predict.wbart()` and `convert_start_stop()` are exported; the internal helpers (`cwbart()`, `cpwbart()`, `cpwbart_grid()`, `pwbart_inputs()`, `bartModelMatrix()`, `mc.cores.openmp()`) no longer are.
+* Floating-point contraction is switched off by `#pragma clang fp contract(off)` at the top of each source file instead of `-ffp-contract=off` in `src/Makevars`, a flag CRAN does not accept. With clang the fits, the predictions and the random-number state afterwards are unchanged bit for bit (checked with Apple clang on arm64). GCC does not fuse multiply-adds on x86-64 without `-mfma`; a build that does fuse is detected at run time, and `pwbart_grid()` then makes one engine call per grid time.
+* Compiler warnings reported by the CRAN checks are fixed without changing any computation: constructor initialisers follow the declaration order, one comparison uses `&&` with parentheses, two one-line loops have braces, and printouts of `size_t` values use `%zu` or `int` arguments. Fits, predictions and the random-number state afterwards are unchanged bit for bit (checked with and without the quadrature cache). `pwbart()`, `pwbart_grid()` and `predict.wbart()` have runnable examples; all examples use 30 subjects and a short chain, so they run in a few seconds.
+* The quadrature cache (exact, see 0.0.2) is also compiled with Boost 1.90 (BH 1.90.0-1, the BH on CRAN since December 2025), whose `gauss_kronrod.hpp` and `gauss.hpp` are byte-identical to those of Boost 1.87. Builds against BH 1.90 previously used the uncached quadrature: the results were the same, but spline fits with random effects ran about 6 to 8 times slower. Fits and predictions with BH 1.90 equal those with BH 1.87 bit for bit, with and without the cache.
+* The simulation code of the paper (`simulation/sim1.R`, `simulation/sim2.R`) is not part of the package; it is in the GitHub repository.
 
 ## Simulation code
 

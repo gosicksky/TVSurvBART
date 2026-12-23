@@ -101,7 +101,7 @@ wbart=function(
     ndpost=1000L, nskip=100L, keepevery=1L,
     nkeeptrain=ndpost, nkeeptest=ndpost,
     nkeeptestmean=ndpost, nkeeptreedraws=ndpost,
-    printevery=100L, transposed=FALSE,
+    printevery=100L, transposed=FALSE, verbose=TRUE,
     subj.w=NULL, init=NULL, eval.only=FALSE
 )
 {
@@ -442,19 +442,19 @@ wbart=function(
   #set nkeeps for thinning: sub-samples of the ndpost stored draws (see the storage note above)
   if((nkeeptrain!=0) & ((ndpost %% nkeeptrain) != 0)) {
     nkeeptrain=ndpost
-    cat('*****nkeeptrain set to ndpost\n')
+    message("nkeeptrain set to ndpost")
   }
   if((nkeeptest!=0) & ((ndpost %% nkeeptest) != 0)) {
     nkeeptest=ndpost
-    cat('*****nkeeptest set to ndpost\n')
+    message("nkeeptest set to ndpost")
   }
   if((nkeeptestmean!=0) & ((ndpost %% nkeeptestmean) != 0)) {
     nkeeptestmean=ndpost
-    cat('*****nkeeptestmean set to ndpost\n')
+    message("nkeeptestmean set to ndpost")
   }
   if((nkeeptreedraws!=0) & ((ndpost %% nkeeptreedraws) != 0)) {
     nkeeptreedraws=ndpost
-    cat('*****nkeeptreedraws set to ndpost\n')
+    message("nkeeptreedraws set to ndpost")
   }
   #--------------------------------------------------
   # Initial Sigma_b (and initial b_i scatter). Default I preserves legacy
@@ -471,7 +471,7 @@ wbart=function(
     reCoef <- matrix(numeric(0), nrow = subject_n, ncol = 0)   # random.effects = FALSE: no b_i to initialise
   }
 
-  res = cwbart(
+  res = engine_call(cwbart(
     obs_n,  #number of observations in training data
     subject_n,  #number of subjects in training data
     p,  #dimension of x
@@ -538,8 +538,8 @@ wbart=function(
     subj.w.cpp,
     init.state,
     as.integer(eval.only)
-  )
-  
+  ), verbose)
+
   if (eval.only) {
     res$subjId <- subj.id
     res$subjW <- if (length(subj.w.cpp)) subj.w.cpp else rep(1, length(subj.id))

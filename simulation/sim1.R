@@ -19,8 +19,8 @@
 ##             effects;
 ##   prior     PH, 20%, seeds 1-100: TVSurvBART with half-t scales A = 2 and A = 1,
 ##             and with the ensemble scale s_F = 1.661.
-## Output: the paper's Figures 1-2 and Table 1, Web Figure 1 and Web Tables 2, 4, 6-9,
-## 12-14 and 16-18 (Web Table 1 lists the covariate parameters used below).
+## Output: the paper's Figures 1-2 and Table 1, Figure S1 and Tables S2, S4, S6-S9,
+## S12-S14 and S16-S18 (Table S1 lists the covariate parameters used below).
 ##
 ## Usage:  Rscript sim1.R [first_seed] [last_seed] [--study main,ablation,prior]
 ##                        [--cells c1,c2] [--methods m1,m2] [--quick] [--summary]
@@ -93,7 +93,7 @@ beta3 <- function(a, design) if (design == "ph") 0 * a else c(1, 0, -1)[findInte
 C0 <- c(ph = -1.2389516502397373, nonph = -1.0860154274475555, irregular = -1.0423119793611701)
 lp0 <- function(x1, x2, x3, x4, x5) -x1/3 - x2/3 + x4 + BETA_EDU[x5] - 0.5 * x3^2 + x1 * x2
 
-## covariate processes (Web Table 1): X4 logistic and X1-X3 linear mixed models, quadratic in time
+## covariate processes (Table S1): X4 logistic and X1-X3 linear mixed models, quadratic in time
 CP <- list(X4 = list(g0 = 0.2,  D = matrix(c(1, .05, .005, .05, .3, .005, .005, .005, .02), 3)),
            X1 = list(g0 = -0.5, D = matrix(c(.25, .05, .005, .05, .5, .005, .005, .005, .02), 3), sd = .30),
            X2 = list(g0 = 0.5,  D = matrix(c(.3, -.05, 0, -.05, .6, -.005, 0, -.005, .03), 3), sd = .35),
@@ -117,7 +117,7 @@ gen_cov_regular <- function(n, byrow) {
   list(V = matrix(VIS[k], n, length(k), byrow = TRUE), X = list(X1 = X1[, k], X2 = X2[, k], X3 = X3[, k], X4 = X4[, k]), X5 = X5)
 }
 
-## Irregular visits (Web Appendix D.2): 0, then gaps uniform on [0.25, 0.75]; every visit before TAU is
+## Irregular visits (Appendix D.2): 0, then gaps uniform on [0.25, 0.75]; every visit before TAU is
 ## kept (n x 12 matrix, NA after the last visit). The same covariate laws at the subject's own visit
 ## times (byrow as above).
 gen_visits <- function(n) {
@@ -406,7 +406,7 @@ fit_rsf <- function(tr) {
 ## -----------------------------------------------------------------------------
 ## (a) one predicted survival matrix S (test subjects x GRID) along the complete or the carried-forward
 ##     paths; o: observed (Tstar, delta) and latent (aT, ad) test outcomes; Strue: true S along the complete path
-evaluate <- function(S, o, Strue, widen = TRUE) {
+evaluate <- function(S, o, Strue) {
   nG <- length(GRID)
   ## cumulative/dynamic AUC on the latent event times (non-events at TAU + 1e-6)
   auc <- sapply(seq_along(GRID), function(j) {
@@ -428,22 +428,15 @@ evaluate <- function(S, o, Strue, widen = TRUE) {
   mo <- cummin(Sb); k <- which(mo <= 0.5)[1]
   med <- if (is.na(k)) NA else if (k == 1) 0 else
     GRID[k - 1] + (0.5 - mo[k - 1]) * (GRID[k] - GRID[k - 1]) / (mo[k] - mo[k - 1])
-  ## test log score (total over subjects): event -> probability of the 0.1-grid cell containing
-  ## Tstar per unit time (step curves: zero-mass cells widened symmetrically); censored -> S(Tstar)
-  jh <- pmin(pmax(findInterval(o$Tstar, GRID, left.open = TRUE) + 1L, 2L), nG); jl <- jh - 1L
-  lpd <- sapply(seq_along(o$Tstar), function(i) {
-    a <- jl[i]; b <- jh[i]
-    if (o$delta[i] == 1) {
-      p <- S[i, a] - S[i, b]
-      while (widen && is.finite(p) && p <= 0 && (a > 1 || b < nG)) {
-        a <- max(1L, a - 1L); b <- min(nG, b + 1L); p <- S[i, a] - S[i, b]
-      }
-      p <- p / (GRID[b] - GRID[a])
-    } else {
-      w <- min(max((GRID[b] - o$Tstar[i]) / (GRID[b] - GRID[a]), 0), 1); p <- w * S[i, a] + (1 - w) * S[i, b]
-    }
-    log(if (is.finite(p) && p > 1e-12) p else 1e-12)
-  })
+  ## test log score (Appendix A.3), summed over the subjects: an event contributes the log predicted probability
+  ## of the grid cell containing Tstar, per unit time; a censored subject the log predicted survival at Tstar
+  ## (linear within the cell). The 0.1 cells are fixed in advance and the same for every method: a curve that is
+  ## flat over the cell of an observed event gives it probability zero, and the score is -Inf
+  i <- seq_along(o$Tstar)
+  k1 <- pmin(pmax(findInterval(o$Tstar, GRID, left.open = TRUE) + 1L, 2L), nG); k0 <- k1 - 1L   # cell (GRID[k0], GRID[k1]]
+  S0 <- S[cbind(i, k0)]; S1 <- S[cbind(i, k1)]; len <- GRID[k1] - GRID[k0]
+  w <- pmin(pmax((GRID[k1] - o$Tstar) / len, 0), 1)
+  lpd <- log(ifelse(o$delta == 1, pmax(S0 - S1, 0) / len, w * S0 + (1 - w) * S1))
   c(ibs = trap(GRID[ib], BS[ib]) / max(GRID[ib]), rmse_s = sqrt(mean((S - Strue)^2)),
     rmst_half = trap(GRID[h], Sb[h]), median = med, logscore = sum(lpd), setNames(auc, paste0("auc_", GRID)))
 }
@@ -545,7 +538,7 @@ run_cell <- function(seed, cell, methods, files) {
       S <- lapply(paths, pred)
       res$landmark <- do.call(rbind, lapply(lms, function(L) { P <- pred(L$rows); lm_rows(L, P[, gi(L$t)] / P[, gi(L$s)], "frozen") }))
     }
-    ev <- lapply(S, evaluate, o = o, Strue = S_full, widen = !startsWith(m, "tvsurvbart"))
+    ev <- lapply(S, evaluate, o = o, Strue = S_full)
     res$fixed <- data.frame(path = names(ev), do.call(rbind, ev), row.names = NULL)
     res$S <- S                                     # predicted survival (test subjects in ID order x GRID), both paths
     res$secs <- proc.time()[[3]] - t0
@@ -593,7 +586,7 @@ summarize <- function() {
   wr <- function(x, name) { write.csv(x, file.path(OUT, paste0("summary_sim1_", name, ".csv")), row.names = FALSE); invisible(x) }
   op <- options(width = 220, digits = 3); on.exit(options(op))
 
-  ## landmark predictions (Figure 1, Web Figure 1, Web Table 2): every method along the frozen path, and
+  ## landmark predictions (Figure 1, Figure S1, Table S2): every method along the frozen path, and
   ## the true model along the frozen and the complete path; bias, RMSE and interval coverage against the
   ## frozen-path truth
   lm_s <- wr(ord(by_group(LM, c("cell", "s", "t", "method", "path"), function(x) c(
@@ -609,15 +602,16 @@ summarize <- function() {
     }))
   }))
   if (!is.null(pd)) wr(ord(pd), "landmark_paired")
-  ## population summaries and AUC along the complete and the carried-forward paths (Web Tables 4, 6-9):
-  ## RMST(TAU/2) and median against the test subjects' latent event times, IBS, RMSE_S, AUC(t)
+  ## population summaries and AUC along the complete and the carried-forward paths (Tables S4, S6-S9):
+  ## RMST(TAU/2) and median against the test subjects' latent event times, IBS, RMSE_S, AUC(t), and the number
+  ## of replicates in which the test log score is -Inf
   fx <- wr(ord(by_group(FX, c("cell", "path", "method"), function(x) {
     e1 <- x$rmst_half - x$rmst_ref; e2 <- x$median - x$median_ref
     c(rmst_bias = mse(e1), rmst_rmse = sqrt(mean(e1^2)), median_bias = mse(e2), median_rmse = sqrt(mean(e2^2, na.rm = TRUE)),
       ibs = mean(x$ibs), rmse_s = mean(x$rmse_s), setNames(colMeans(x[paste0("auc_", AUC_TIMES)], na.rm = TRUE), paste0("auc_t", AUC_TIMES)),
-      rmst_ref = mean(x$rmst_ref), median_ref = mean(x$median_ref))
+      rmst_ref = mean(x$rmst_ref), median_ref = mean(x$median_ref), n_logscore_inf = sum(x$logscore == -Inf, na.rm = TRUE))
   })), "fixed")
-  ## AUC(t) on the whole grid (the curves of Figure 2, Web Tables 6 and 8), with the population references
+  ## AUC(t) on the whole grid (the curves of Figure 2, Tables S6 and S8), with the population references
   ## Marginal and Oracle
   ac <- paste0("auc_", GRID)
   auc <- by_group(FX, c("cell", "path", "method"), function(x) c(colMeans(x[ac], na.rm = TRUE), se_max = suppressWarnings(max(apply(x[ac], 2, function(v) mse(v)[["se"]]), na.rm = TRUE))))
@@ -625,29 +619,32 @@ summarize <- function() {
   for (cl in unique(FX$cell)) { p <- pop_truth(CELLS[[cl]]$design)
     for (ref in c("marginal", "oracle")) auc <- rbind(auc, data.frame(cell = cl, path = "population", method = ref, n_rep = NA, se_max = NA, t = GRID, auc = p[[ref]])) }
   auc <- wr(ord(auc[order(auc$t), ]), "auc")
-  ## coverage of the TVSurvBART 95% intervals along the complete paths (Web Tables 12 and 13)
+  ## coverage of the TVSurvBART 95% intervals along the complete paths (Tables S12 and S13)
   if (!is.null(CV)) wr(ord(by_group(CV, c("cell", "method", "type", "s", "t"), function(x) c(
     cover = mse(x$cover), width = mean(x$width), cover_at_risk = sum(x$cover_at_risk * x$n_at_risk) / sum(x$n_at_risk),
     colMeans(x[paste0("cover_q", 1:4)])))), "coverage")
-  ## paired test log scores along the carried-forward paths (Web Table 14): row method minus column method
+  ## paired test log scores along the carried-forward paths (Table S14, log-score rows of Tables 1(b) and S16):
+  ## first minus second method, over the replicates in which both scores are finite (n_finite of n_rep). RSF is
+  ## not compared: in most replicates its step curves give the cell of an observed event probability zero
   ls <- FX[FX$path == "carried", ]
-  pairs <- list(c("rsf", "tvsurvbart"), c("cox", "tvsurvbart"), c("cox", "rsf"), c("fcox", "tvsurvbart"), c("fcox", "rsf"),
-                c("fcox", "cox"), c("tvsurvbart_ri", "tvsurvbart"), c("tvsurvbart_0", "tvsurvbart"),
+  pairs <- list(c("tvsurvbart", "cox"), c("tvsurvbart", "fcox"), c("fcox", "cox"),
+                c("tvsurvbart_ri", "tvsurvbart"), c("tvsurvbart_0", "tvsurvbart"),
                 c("tvsurvbart_A2", "tvsurvbart"), c("tvsurvbart_A1", "tvsurvbart"), c("tvsurvbart_sF", "tvsurvbart"))
   lsd <- do.call(rbind, lapply(unique(ls$cell), function(cl) do.call(rbind, lapply(pairs, function(p) {
     s <- common(ls, cl, p); if (!length(s)) return(NULL)
     v <- lapply(p, function(m) { x <- ls[ls$cell == cl & ls$method == m, ]; x$logscore[match(s, x$seed)] })
-    data.frame(cell = cl, pair = paste(p, collapse = " - "), n_rep = length(s), t(mse(v[[1]] - v[[2]])))
+    ok <- is.finite(v[[1]]) & is.finite(v[[2]])
+    data.frame(cell = cl, pair = paste(p, collapse = " - "), n_rep = length(s), n_finite = sum(ok), t(mse((v[[1]] - v[[2]])[ok])))
   }))))
   if (!is.null(lsd)) wr(lsd, "logscore")
-  ## posterior of Sigma_b (Table 1, Web Tables 17 and 18): mean posterior median (MC SE), bias, RMSE,
+  ## posterior of Sigma_b (Table 1, Tables S17 and S18): mean posterior median (MC SE), bias, RMSE,
   ## coverage of the true value by the 95% interval, mean width
   if (!is.null(RE)) {
     RE$truth <- c(sigma0 = SB0, sigma1 = SB1, rho = 0)[RE$par]
     re <- wr(ord(by_group(RE, c("cell", "method", "par"), function(x) c(median = mse(x$median), bias = mean(x$median - x$truth),
       rmse = sqrt(mean((x$median - x$truth)^2)), cover = mean(x$lo <= x$truth & x$truth <= x$hi), width = mean(x$hi - x$lo)))), "re")
   }
-  ## random-effect ablation (Web Table 16) and prior sensitivity (Table 1(b), Web Table 18): PH 20% on
+  ## random-effect ablation (Table S16) and prior sensitivity (Table 1(b), Table S18): PH 20% on
   ## the seeds that all compared TVSurvBART fits share; carried-forward criteria, landmark AUC, Brier score
   ## and coverage at s = 1, 2, and the Sigma_b posterior (median and coverage)
   for (tb in list(list(name = "ablation", ms = c("tvsurvbart", "tvsurvbart_ri", "tvsurvbart_0"), extra = c("cox", "fcox", "rsf")),

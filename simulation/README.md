@@ -17,7 +17,7 @@ Besides the main analysis (`--study main`), `sim1.R` runs the random-effect abla
 
 ## Requirements
 
-- R (tested with 4.4.2) and the packages TVSurvBART (version 0.0.4 or later, for the fits without random effects), survival, coxme, timeROC, LTRCforests and statmod; `sim1.R` also needs mvtnorm.
+- R (tested with 4.4.2) and the packages TVSurvBART (version 0.0.4 or later, for the fits without random effects; `install.packages("TVSurvBART")`), survival, coxme, timeROC, LTRCforests and statmod; `sim1.R` also needs mvtnorm.
 - Tested versions: TVSurvBART 0.0.4, survival 3.8.3, coxme 2.2.22, timeROC 0.4, LTRCforests 0.7.0, statmod 1.5.0, mvtnorm 1.3.3.
 
 ## How to run
@@ -53,16 +53,17 @@ The random survival forest (LTRCforests) can crash R on some systems, which no e
 
 | File | Content | Simulation I | Simulation II |
 |---|---|---|---|
-| `landmark` | Landmark AUC, Brier score, IPA, calibration; bias, RMSE and interval coverage against the frozen-path truth | Figure 1, Web Figure 1, Web Table 2 | Figure 1, Web Figure 1, Web Table 3 |
-| `landmark_paired` | Paired landmark differences from TVSurvBART | text of Section 5.3 and Web Appendix E.1 | same |
-| `fixed` | RMST(τ/2) and median (bias, MC SE, RMSE), IBS, RMSE_S, AUC at t = 1, 2, ...; `path` = complete or carried | Web Tables 4, 6, 7, 8, 9 | Web Tables 5, 6, 10, 11 |
+| `landmark` | Landmark AUC, Brier score, IPA, calibration; bias, RMSE and interval coverage against the frozen-path truth | Figure 1, Figure S1, Table S2 | Figure 1, Figure S1, Table S3 |
+| `landmark_paired` | Paired landmark differences from TVSurvBART | text of Section 5.3 and Appendix E.1 | same |
+| `fixed` | RMST(τ/2) and median (bias, MC SE, RMSE), IBS, RMSE_S, AUC at t = 1, 2, ..., and the number of replicates in which the test log score is −∞ (`n_logscore_inf`); `path` = complete or carried | Tables S4, S6, S7, S8, S9 | Tables S5, S6, S10, S11 |
 | `auc` | Mean AUC(t) on the whole grid, with the population references (Marginal and Oracle; Reference in Simulation II) | Figure 2 | Figure 3 |
-| `coverage` | Coverage and width of TVSurvBART's 95% intervals along complete paths: S_i(t), and the landmark conditional survival (all, at risk, by quartile of the truth) | Web Tables 12, 13 | Web Table 13 |
-| `logscore` | Paired differences of the test log score (row minus column method) | Web Table 14 | Web Table 15 |
-| `re` | Posterior of Σ_b: mean posterior median, bias, RMSE, coverage and width of the 95% interval | Table 1(a), Web Table 17 | Web Appendix E.7 |
-| `ablation` | The ablation fits next to the full model and the benchmarks, on common seeds | Web Table 16 | Web Table 16 |
-| `prior` | The prior arms next to the default prior, seeds 1–100 | Table 1(b), Web Table 18 | – |
+| `coverage` | Coverage and width of TVSurvBART's 95% intervals along complete paths: S_i(t), and the landmark conditional survival (all, at risk, by quartile of the truth) | Tables S12, S13 | Table S13 |
+| `logscore` | Paired differences of the test log score (first minus second method) over the replicates in which both scores are finite (`n_finite` of `n_rep`) | Table S14, Table 1(b), Table S16 | Table S15, Table S16 |
+| `re` | Posterior of Σ_b: mean posterior median, bias, RMSE, coverage and width of the 95% interval | Table 1(a), Table S17 | Appendix E.7 |
+| `ablation` | The ablation fits next to the full model and the benchmarks, on common seeds | Table S16 | Table S16 |
+| `prior` | The prior arms next to the default prior, seeds 1–100 | Table 1(b), Table S18 | – |
 
+- The test log score follows Appendix A.3 of the paper: every method is scored on the same fixed grid cells of width 0.1, and a curve that is flat over the cell of an observed event scores −∞. This happens for the Cox models in some replicates and for RSF in most, so the comparisons use the replicates with finite scores and leave RSF out.
 - The population references (AUC of the true survival over 100,000 simulated subjects with complete paths) are computed by the first summary and cached in `results/population_*.rds`.
 - `--quick` writes to `results/quick/` so that test runs never mix with production results.
 - Reproducibility: on a given platform the scripts generate exactly the datasets of the paper's simulation code (checked bit for bit on macOS for every design). The paper's fits ran on Linux; on another platform floating-point differences change the simulated event times slightly (by up to about 1e-8 on macOS), so the MCMC chains, and with them the TVSurvBART results, differ from the paper's within Monte Carlo error. Predictions from the paper's own fitted objects are reproduced exactly. The paper's landmark RSF results come from a forest refitted with its own seed, so the RSF landmark numbers also differ by the forest's Monte Carlo error.

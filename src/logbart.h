@@ -64,7 +64,7 @@ void logBART::draw(double sigma, rn &gen) {
     //printf("tree j: %d\n", j);
     fit(t[j],xi,p,n,x,ftemp);
     for(size_t k=0;k<n;k++) {
-      if(allfit[k] == 0 & ftemp[k] == 0){
+      if((allfit[k] == 0) && (ftemp[k] == 0)){
         fnoh[k] = 1;
         allfit[k] = 1;
       }else{
@@ -86,7 +86,7 @@ void logBART::draw(double sigma, rn &gen) {
   }
   //print allfit
   for(size_t k=0;k<n;k++){
-    printf("allfit[%d]: %f\n", k, allfit[k]);
+    printf("allfit[%d]: %f\n", (int)k, allfit[k]);
   }
   
 }
@@ -120,9 +120,9 @@ void logBART::setdata(size_t p, size_t n, size_t nSubject, double *x, double *xO
   }
   
   printf("Bart setdata\n");
-  printf("p: %d\n", p);
-  printf("n: %d\n", n);
-  printf("nSubject: %d\n", nSubject);
+  printf("p: %d\n", (int)p);
+  printf("n: %d\n", (int)n);
+  printf("nSubject: %d\n", (int)nSubject);
   for(size_t i=0; i<n * p; i++){
     //printf("x: %f\n", *(x+i));
   }

@@ -15,11 +15,12 @@
 // component.  Every accumulation below is plain IEEE-754 arithmetic written in
 // exactly boost's expression form and evaluation order,
 //     kronrod_result += (fp + fm) * w;   gauss_result += (fp + fm) * wg;
-// and the package is built with -ffp-contract=off (src/Makevars), so neither
-// boost nor this replica is contracted into fused multiply-adds and the two
-// agree on any IEEE-754 toolchain (clang or gcc, with or without FMA hardware).
-// A build whose own CXXFLAGS override that flag (e.g. -ffp-contract=fast) may
-// contract boost and the replica differently, so every user of this header
+// and floating-point contraction is off (#pragma clang fp contract(off) at the
+// top of every source file; gcc does not contract on x86-64 without -mfma), so
+// neither boost nor this replica is fused into multiply-adds and the two agree
+// on any IEEE-754 toolchain.  A build that does contract (gcc with FMA hardware,
+// or CXXFLAGS such as -ffp-contract=fast) may contract boost and the replica
+// differently, so every user of this header
 // verifies the replica against boost at run time before relying on it
 // (survivalBART::gkSelfCheck, cpwbart_grid's startup checks) and falls back to
 // boost on any mismatch.
@@ -36,12 +37,13 @@
 // Boost releases whose gauss_kronrod<double, N> top level (integrate ->
 // recursive_adaptive_integrate -> integrate_non_adaptive_m1_1) was checked
 // against this replica: 1.86 (the release in use); 1.87 ships a byte-identical
-// gauss_kronrod.hpp; in 1.75 and 1.84 (R's BH package) that code differs from
+// gauss_kronrod.hpp, and 1.90 (BH 1.90.0-1, on CRAN since December 2025) ships
+// gauss_kronrod.hpp and gauss.hpp byte-identical to those of 1.87; in 1.75 and 1.84 (R's BH package) that code differs from
 // 1.86 only by static_cast<Real> of the weight/abscissa tables, which are
 // no-ops for Real = double (the replica reads the tables of the boost it is
 // compiled against, so their values need not agree across releases).  Other
 // releases keep the plain boost path.
-#if BOOST_VERSION == 107500 || BOOST_VERSION == 108400 || BOOST_VERSION == 108600 || BOOST_VERSION == 108700
+#if BOOST_VERSION == 107500 || BOOST_VERSION == 108400 || BOOST_VERSION == 108600 || BOOST_VERSION == 108700 || BOOST_VERSION == 109000
 #define GK61_REPLICA_SUPPORTED 1
 #else
 #define GK61_REPLICA_SUPPORTED 0
